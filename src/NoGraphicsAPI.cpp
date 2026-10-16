@@ -2476,7 +2476,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         .storage_root16 = !selected.descriptor_heap || selected.uniform_buffer16,
         .descriptor_buffer_fallback = !selected.descriptor_heap,
         .unified_image_layouts = selected.unified_image_layouts,
-        .swapchain_maintenance1 = selected.khr_swapchain_maintenance1,
+        .swapchain_maintenance1 = state->swapchain_maintenance,
     };
     if (presentation)
     {
