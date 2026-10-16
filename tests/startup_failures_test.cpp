@@ -15,6 +15,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(NOGRAPHICSAPI_TEST_XCB)
+#include <unistd.h>
+#endif
 
 namespace
 {
@@ -206,6 +209,9 @@ TEST_CREATE(vkCreateGraphicsPipelines, (VkDevice device, VkPipelineCache cache, 
     const VkAllocationCallbacks* allocator, VkPipeline* pipelines), (device, cache, count, info, allocator, pipelines), pipelines)
 TEST_RESULT(vkBindBufferMemory, (VkDevice device, VkBuffer buffer, VkDeviceMemory memory, VkDeviceSize offset), (device, buffer, memory, offset))
 TEST_RESULT(vkBindImageMemory, (VkDevice device, VkImage image, VkDeviceMemory memory, VkDeviceSize offset), (device, image, memory, offset))
+TEST_RESULT(vkWaitForFences, (VkDevice device, uint32 count, const VkFence* fences, VkBool32 wait_all, uint64 timeout),
+    (device, count, fences, wait_all, timeout))
+TEST_RESULT(vkGetFenceStatus, (VkDevice device, VkFence fence), (device, fence))
 TEST_RESULT(vkMapMemory, (VkDevice device, VkDeviceMemory memory, VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void** data),
     (device, memory, offset, size, flags, data))
 TEST_RESULT(vkQueueSubmit2, (VkQueue queue, uint32 count, const VkSubmitInfo2* submits, VkFence fence), (queue, count, submits, fence))
@@ -297,6 +303,8 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
 #define vkAllocateMemory test_vkAllocateMemory
 #define vkBindBufferMemory test_vkBindBufferMemory
 #define vkMapMemory test_vkMapMemory
+#define vkWaitForFences test_vkWaitForFences
+#define vkGetFenceStatus test_vkGetFenceStatus
 #define vkCreateSemaphore test_vkCreateSemaphore
 #define vkCreateImage test_vkCreateImage
 #define vkBindImageMemory test_vkBindImageMemory
@@ -883,6 +891,60 @@ void validation_disabled() noexcept
     unchanged(before);
 }
 
+const char* lost_operation = nullptr;
+
+void receive_device_lost(const char* message, bool fatal) noexcept;
+void arm_lost(const char* operation, const char* site) noexcept;
+bool lost_without_stop(const char* operation, const char* site) noexcept;
+
+// get_drawable_extent marks the swapchain for recreation once it sees the new extent. On a surface without a fixed extent,
+// acquire also compares drawable_extent with the swapchain.
+bool resize(gpu::Device* device, TestWindow& window, gpu::uint32x2 extent) noexcept
+{
+    window.extent = extent;
+#if defined(NOGRAPHICSAPI_TEST_XCB)
+    if (window.connection)
+    {
+        const uint32 values[]{extent.x, extent.y};
+        xcb_configure_window(window.connection, window.window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, values);
+        xcb_flush(window.connection);
+        // The driver sees an X11 resize some time after the server applies it.
+        for (uint32 attempt = 0; attempt < 10000; ++attempt)
+        {
+            const gpu::uint32x2 current = gpu::get_drawable_extent(device);
+            if (current.x == extent.x && current.y == extent.y) return true;
+            usleep(100);
+        }
+        return false;
+    }
+#endif
+    const gpu::uint32x2 current = gpu::get_drawable_extent(device);
+    return current.x == extent.x && current.y == extent.y;
+}
+
+// A present fence stays pending until swapchain recreation polls it or wait_idle waits for it.
+int lose_present_fence(gpu::Device* device, gpu::CommandPool* pool, TestWindow& window) noexcept
+{
+    gpu::set_error_callback(receive_device_lost);
+    arm_lost(lost_operation, "vkGetFenceStatus");
+    if (!strcmp(lost_operation, "vkGetFenceStatus"))
+    {
+        if (!resize(device, window, {.x = window.extent.x + 16, .y = window.extent.y + 16}))
+        {
+            fprintf(stderr, "FAIL: the drawable extent did not follow the window resize\n");
+            return 1;
+        }
+        gpu::reset_command_pool(pool);
+        (void)gpu::acquire(gpu::begin_commands(pool));
+    }
+    if (lost_without_stop(lost_operation, "vkGetFenceStatus")) return 1;
+    arm_lost(lost_operation, "vkWaitForFences");
+    gpu::wait_idle(device);
+    if (lost_without_stop(lost_operation, "vkWaitForFences")) return 1;
+    fprintf(stderr, "FAIL: unknown present device-lost operation %s\n", lost_operation);
+    return 1;
+}
+
 // Returns false when no GPU presents to the surface.
 bool present_frames(const char* name, const char* const* extensions, VkSurfaceKHR_T* (*create_surface)(VkInstance_T*, void*), TestWindow& window,
     bool fixed_extent) noexcept
@@ -923,6 +985,8 @@ bool present_frames(const char* name, const char* const* extensions, VkSurfaceKH
         else
             gpu::submit(device, {.commands = {&commands, 1}, .completion = {.semaphore = timeline, .value = frame}});
         gpu::wait_timeline({.semaphore = timeline, .value = frame});
+        // A device-lost run ends on its first presenting surface, as receive_device_lost ends a passing run.
+        if (lost_operation && acquired.render_view) _Exit(lose_present_fence(device, pool, window));
     }
     const gpu::uint32x2 extent = gpu::get_drawable_extent(device);
     check(extent.x == window.extent.x && extent.y == window.extent.y, "get_drawable_extent returns the window extent");
@@ -980,7 +1044,7 @@ int present_case() noexcept
     if (window.connection) xcb_disconnect(window.connection);
 #endif
     gpu::set_error_callback(nullptr);
-    unchanged({});
+    if (!lost_operation) unchanged({});
     if (!presented)
     {
         printf("SKIP: no GPU presents to a headless, Wayland or X11 surface.\n");
@@ -1031,8 +1095,6 @@ int validation_forwarding_case() noexcept
 #endif
 }
 
-const char* lost_operation = nullptr;
-
 void receive_device_lost(const char* message, bool fatal) noexcept
 {
     if (!fatal) return;
@@ -1064,6 +1126,8 @@ bool lost_without_stop(const char* operation, const char* site) noexcept
 
 int device_lost_case(const char* operation) noexcept
 {
+    lost_operation = operation;
+    if (!strcmp(operation, "vkWaitForFences") || !strcmp(operation, "vkGetFenceStatus")) return present_case();
     const gpu::DeviceInit init = gpu::create_device({.timestamp_query_count = 8});
     if (init.error == gpu::Error::unsupported)
     {
@@ -1092,7 +1156,6 @@ int device_lost_case(const char* operation) noexcept
         return 77;
     }
     gpu::end_commands(commands);
-    lost_operation = operation;
     gpu::set_error_callback(receive_device_lost);
     arm_lost(operation, "vkQueueSubmit2");
     gpu::submit(device, {.commands = {&commands, 1}, .completion = {.semaphore = timeline, .value = 1}});
