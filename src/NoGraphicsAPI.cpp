@@ -36,6 +36,11 @@ namespace
 thread_local ErrorCallback error_callback = nullptr;
 
 constexpr uint32 max_device_extensions = 512;
+#if defined(_WIN32)
+constexpr VkTimeDomainKHR host_time_domain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+constexpr VkTimeDomainKHR host_time_domain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
 constexpr uint32 max_instance_extensions = 256;
 constexpr uint32 max_instance_layers = 64;
 constexpr uint32 max_physical_devices = 32;
@@ -521,6 +526,8 @@ struct DeviceFunctions
     PFN_vkCmdCopyMemoryKHR cmd_copy_memory = nullptr;
     PFN_vkCmdCopyMemoryToImageKHR cmd_copy_memory_to_image = nullptr;
     PFN_vkCmdCopyImageToMemoryKHR cmd_copy_image_to_memory = nullptr;
+    // Null without VK_KHR_calibrated_timestamps or VK_EXT_calibrated_timestamps.
+    PFN_vkGetCalibratedTimestampsKHR get_calibrated_timestamps = nullptr;
 };
 
 struct BackingBuffer
@@ -719,6 +726,9 @@ struct Device
     uint32 queue_families[queue_type_count]{};
     uint32 queue_family_count = 0;
     uint32 timestamp_query_count = 0;
+#if defined(_WIN32)
+    uint64 host_clock_frequency = 1; // QueryPerformanceFrequency, for calibrate_timestamps.
+#endif
     VkPhysicalDeviceMemoryProperties memory_properties{};
     VkPhysicalDeviceProperties physical_properties{};
     VkPhysicalDeviceDescriptorHeapPropertiesEXT heap_properties{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT};
@@ -1585,6 +1595,7 @@ struct Candidate
     bool swapchain_maintenance = false;
     bool relative_present = false;
     bool descriptor_heap = false;
+    const char* calibrated_timestamps_extension = nullptr; // Enabled when the device and host time domains are both available.
     VkPhysicalDeviceDescriptorHeapPropertiesEXT heap_properties{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT};
     VkPhysicalDeviceDescriptorBufferPropertiesEXT descriptor_properties{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_PROPERTIES_EXT};
     VkPhysicalDeviceVulkan12Properties vulkan12_properties{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
@@ -1605,8 +1616,8 @@ void append_capability_diagnostic(Span<char> message, const char* subject, Span<
     }
 }
 
-Error inspect_candidate(VkPhysicalDevice physical_device, VkSurfaceKHR surface, bool khr_surface_maintenance1, bool ext_surface_maintenance1,
-                        const DeviceDesc& desc, Candidate& output) noexcept
+Error inspect_candidate(VkInstance instance, VkPhysicalDevice physical_device, VkSurfaceKHR surface, bool khr_surface_maintenance1,
+                        bool ext_surface_maintenance1, const DeviceDesc& desc, Candidate& output) noexcept
 {
     VkExtensionProperties extensions[max_device_extensions]{};
     uint32 extension_count = 0;
@@ -1665,6 +1676,29 @@ Error inspect_candidate(VkPhysicalDevice physical_device, VkSurfaceKHR surface, 
             VK_API_VERSION_MAJOR(result.properties.apiVersion), VK_API_VERSION_MINOR(result.properties.apiVersion),
             VK_API_VERSION_PATCH(result.properties.apiVersion));
         return Error::unsupported;
+    }
+
+    const bool khr_calibrated_timestamps = has_name({extensions, extension_count}, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    const bool ext_calibrated_timestamps = !khr_calibrated_timestamps && has_name({extensions, extension_count}, VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    if (khr_calibrated_timestamps || ext_calibrated_timestamps)
+    {
+        const PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR get_time_domains = load_instance_proc<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR>(
+            instance, khr_calibrated_timestamps ? "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR" : "vkGetPhysicalDeviceCalibrateableTimeDomainsEXT");
+        VkTimeDomainKHR domains[8]{};
+        uint32 domain_count = 8;
+        bool device_domain = false;
+        bool host_domain = false;
+        if (get_time_domains && get_time_domains(physical_device, &domain_count, domains) == VK_SUCCESS)
+        {
+            for (uint32 index = 0; index < domain_count; ++index)
+            {
+                device_domain = device_domain || domains[index] == VK_TIME_DOMAIN_DEVICE_KHR;
+                host_domain = host_domain || domains[index] == host_time_domain;
+            }
+        }
+        if (device_domain && host_domain)
+            result.calibrated_timestamps_extension =
+                khr_calibrated_timestamps ? VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME : VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
     }
 
     vkGetPhysicalDeviceMemoryProperties(physical_device, &result.memory_properties);
@@ -2084,7 +2118,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
     {
         const VkPhysicalDevice physical_device = physical_devices[index];
         Candidate candidate{};
-        error = inspect_candidate(physical_device, state->surface, khr_surface_maintenance1, ext_surface_maintenance1, desc, candidate);
+        error = inspect_candidate(state->instance, physical_device, state->surface, khr_surface_maintenance1, ext_surface_maintenance1, desc, candidate);
         if (error == Error::unsupported)
         {
             if (error_callback)
@@ -2192,7 +2226,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         };
         first_queue += queue_counts[type];
     }
-    const char* enabled_device_extensions[10]{};
+    const char* enabled_device_extensions[11]{};
     uint32 enabled_device_extension_count = 0;
     enabled_device_extensions[enabled_device_extension_count++] = state->descriptor_heap
         ? VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME : VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME;
@@ -2203,6 +2237,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME;
     }
     enabled_device_extensions[enabled_device_extension_count++] = VK_EXT_MESH_SHADER_EXTENSION_NAME;
+    if (selected.calibrated_timestamps_extension) enabled_device_extensions[enabled_device_extension_count++] = selected.calibrated_timestamps_extension;
 #if defined(_WIN32)
     if (presentation)
     {
@@ -2299,6 +2334,17 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
             return fail_device_creation(state, Error::driver_error, "The graphics driver did not provide vkCmdDrawMeshTasksIndirectEXT.");
         state->buffer_map = new detail::BufferAddressMap{};
     }
+    if (selected.calibrated_timestamps_extension)
+    {
+        state->fn.get_calibrated_timestamps = load_device_proc<PFN_vkGetCalibratedTimestampsKHR>(state->device,
+            strcmp(selected.calibrated_timestamps_extension, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME) == 0
+                ? "vkGetCalibratedTimestampsKHR" : "vkGetCalibratedTimestampsEXT");
+#if defined(_WIN32)
+        LARGE_INTEGER frequency{};
+        QueryPerformanceFrequency(&frequency);
+        state->host_clock_frequency = static_cast<uint64>(frequency.QuadPart);
+#endif
+    }
 
     if (presentation)
     {
@@ -2333,6 +2379,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
             ? selected.properties.limits.minUniformBufferOffsetAlignment : gpu_allocation_alignment,
         .texture_heap_alignment = state->texture_heap_alignment,
         .timestamp_period_ns = selected.properties.limits.timestampPeriod,
+        .calibrated_timestamps = state->fn.get_calibrated_timestamps != nullptr,
         .sub_texel_precision_bits = selected.properties.limits.subTexelPrecisionBits,
         .texture_compression_bc = selected.texture_compression_bc,
         .texture_compression_astc = selected.texture_compression_astc,
@@ -3803,6 +3850,24 @@ void read_timestamps(CommandPool* pool) noexcept
             *commands->timestamp_destinations[index] = commands->timestamp_results[index];
         commands->timestamp_count = 0;
     }
+}
+
+TimestampCalibration calibrate_timestamps(Device* device) noexcept
+{
+    assert(device && "calibrate_timestamps called with a null device");
+    if (!device->fn.get_calibrated_timestamps) return {};
+    const VkCalibratedTimestampInfoKHR infos[2]{
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = VK_TIME_DOMAIN_DEVICE_KHR},
+        {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = host_time_domain},
+    };
+    uint64 timestamps[2]{};
+    uint64 max_deviation = 0;
+    if (device->fn.get_calibrated_timestamps(device->device, 2, infos, timestamps, &max_deviation) != VK_SUCCESS) return {};
+#if defined(_WIN32)
+    const uint64 rate = device->host_clock_frequency;
+    timestamps[1] = timestamps[1] / rate * 1000000000ull + timestamps[1] % rate * 1000000000ull / rate;
+#endif
+    return {.gpu_ticks = timestamps[0], .cpu_ns = timestamps[1]};
 }
 
 CommandBuffer* begin_commands(CommandPool* pool) noexcept
