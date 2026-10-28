@@ -216,8 +216,8 @@ spirv-val --target-env vulkan1.4 --scalar-block-layout
 
 ### Task 5: Record time and dense atlas updates (nga-col.25)
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 932ed24
 
 **Deliverable:** A measured `RenderDrawData` record time for the demo window, before and after, and `UpdateTextures` uploading `UpdateRect` for dense updates.
 
@@ -226,8 +226,8 @@ spirv-val --target-env vulkan1.4 --scalar-block-layout
 - A test case shows that a dense update (several adjacent rects) takes one upload of `UpdateRect`, and a sparse one keeps one upload per rect, by the bytes taken from the bump allocator.
 - The bead note holds the before and after numbers and the decision to keep core `draw_indexed` unchanged.
 
-**Files (expected):**
-- Modify: `utility/src/imgui_impl_nographicsapi.cpp`, `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md` (bump budget)
+**Files:**
+- Modify: `utility/src/imgui_impl_nographicsapi.cpp` (the `WantUpdates` branch of `ImGui_ImplNoGraphicsAPI_UpdateTextures`), `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h` (UpdateTextures budget), `docs/imgui.md` (bump budget)
 - Test: `tests/imgui_backend_test.cpp` (cases `record_time`, `dense_update`), `tests/CMakeLists.txt`
 
 **Interfaces:**
@@ -235,4 +235,13 @@ spirv-val --target-env vulkan1.4 --scalar-block-layout
 - Produces: nothing.
 
 **Assumptions:**
-- A1: imgui sets `UpdateRect` to the bounding box of `Updates` (imgui.h v1.93.0 comment on `UpdateRect`).
+- A1: imgui sets `UpdateRect` to the bounding box of `Updates` (imgui.h v1.93.0: "Bounding box encompassing all queued Updates[]").
+- A2: `BumpAllocator` has no getter for the bytes used; the test reads the offset of a 16-byte probe allocation (observed at 932ed24).
+
+- [ ] **Step 1: Measure before.** Case `record_time`: its own 1280x720 `rgba8_unorm` color target (no readback), `ImGui::ShowDemoWindow` each frame, 1000 frames after 10 warm-up frames. Each frame records `UpdateTextures` and, inside a render pass, `RenderDrawData`, timed with `timespec_get` around each call, then submits and waits. It prints the mean microseconds of each call, the draw commands per frame and the bump bytes per frame. Build the same case on a temporary worktree at `9c52dc0` (before this batch) and run it there too: that is the batch "before". Run each three times and keep the medians.
+- [ ] **Step 2: Write the failing test.** Case `dense_update`: a 64x64 RGBA32 user texture, created in a first frame. Dense: four 3x3 rects that tile the 6x6 square at (8, 8), sum 36 texels, `UpdateRect` 6x6. Each 3x3 rect costs 36 bytes, rounded to 48, so per-rect uploads take 192 bytes and the union 144. Sparse: two 3x3 rects at (0, 0) and (61, 61); `UpdateRect` is 64x64, so per-rect uploads take 96 bytes. The case paints the rects a new color, draws the texture 1:1 at (0, 0), and reads back a pixel in a dense rect and one in a sparse rect. Before: the dense bytes check fails (192, not 144).
+- [ ] **Step 3: Implement.** In the `WantUpdates` branch: sum `w * h` over `Updates`; when `UpdateRect.w * UpdateRect.h <= 2 * sum`, call `upload_rect` once with `UpdateRect`, else once per rect.
+- [ ] **Step 4: Run it to see it pass.** `ctest --test-dir build-dev -R '^test_imgui' --output-on-failure`. After: all pass.
+- [ ] **Step 5: Mutants.** (a) always upload per rect: dense bytes fail. (b) always upload `UpdateRect`: sparse bytes fail.
+- [ ] **Step 6: Measure after**, as in step 1, on the topic tip. Record both sets in the bead note, with the decision: core `draw_indexed` stays unchanged in this topic.
+- [ ] **Step 7: Docs and commit.** The `UpdateTextures` budget: an update costs `UpdateRect.w * UpdateRect.h * 4` when that area is at most twice the sum of the rect areas, else `w * h * 4` for each rect. Commit `perf(imgui): upload UpdateRect for dense texture updates, measure the record time (nga-col.25)`.
