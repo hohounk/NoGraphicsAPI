@@ -175,8 +175,8 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 
 ### Task 4: One Slang flag source (nga-col.21)
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** d1fcdd5
 
 **Deliverable:** `examples/NoGraphicsAPI_slang_flags.txt` is the one home of the Slang and `spirv-val` flags, and a compiler-free test covers the `--check` paths of the generator.
 
@@ -185,16 +185,34 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 - The examples and the tests still compile their shaders, and `test_imgui_spirv_embedded` still passes.
 - `test_imgui_spirv_check` passes, and a mutant that drops the magic check or returns 0 on a difference makes it fail.
 
-**Files (expected):**
+**Files:**
 - Create: `examples/NoGraphicsAPI_slang_flags.txt`, `tools/write_imgui_spirv_test.py`
-- Modify: `examples/NoGraphicsAPI_slang.cmake`, `tools/write_imgui_spirv.py`, `tests/CMakeLists.txt`, `docs/imgui.md` (section "Shader")
+- Modify: `examples/NoGraphicsAPI_slang.cmake` (top level, `NoGraphicsAPI_compile_slang`), `tools/write_imgui_spirv.py` (`compile_stage`, `main`), `tests/CMakeLists.txt` (the imgui block), `docs/imgui.md` (section "Shader")
 
 **Interfaces:**
 - Consumes: nothing new.
-- Produces: `main(argv: list[str] | None = None) -> int` in `tools/write_imgui_spirv.py`, and the file format: three lines `common <flags>`, `spirv <flags>`, `spirv-val <flags>`.
+- Produces: `main(argv: list[str] | None = None) -> int` and `read_flags(path: Path) -> dict[str, list[str]]` in `tools/write_imgui_spirv.py`. The file format: `#` comment lines, then one line per list, `<name> <flags separated by spaces>`, with the names `common`, `spirv` and `spirv-val`. CMake variables `NOGRAPHICSAPI_SLANG_FLAGS_common`, `NOGRAPHICSAPI_SLANG_FLAGS_spirv`, `NOGRAPHICSAPI_SLANG_FLAGS_spirv_val`.
 
 **Assumptions:**
-- A1: `NoGraphicsAPI_compile_slang` is the only CMake function that runs `slangc` (to verify with a repo-wide grep before the change).
+- A1: `NoGraphicsAPI_compile_slang` is the only CMake site that runs `slangc` (grep for `SLANGC`, `spirv_1_5`, `spvDescriptorHeapEXT` and `scalar-block-layout` over `CMakeLists.txt` and `*.cmake`, build directories excluded, at d07db77: only `examples/NoGraphicsAPI_slang.cmake` and the `--check` test in `tests/CMakeLists.txt`). The upstream tool `tools/check_root_layouts.py` has its own reflection flags and stays out of scope.
+- A2: moving `-capability spvDescriptorHeapEXT` before `-entry` does not change the SPIR-V; `test_imgui_spirv_embedded` checks it.
+
+**The file:**
+
+```
+# Slang flags of NoGraphicsAPI_compile_slang (NoGraphicsAPI_slang.cmake) and tools/write_imgui_spirv.py.
+# One list per line: its name, then its flags, separated by spaces.
+common -fvk-use-c-layout -matrix-layout-row-major
+spirv -target spirv -profile spirv_1_5 -emit-spirv-directly -fvk-use-entrypoint-name -capability spvDescriptorHeapEXT
+spirv-val --target-env vulkan1.4 --scalar-block-layout
+```
+
+- [ ] **Step 1: Write the failing test.** `tools/write_imgui_spirv_test.py`, `unittest`. It imports the generator from its own directory and replaces `write_imgui_spirv.subprocess.run` with a fake that records each command line. The fake answers `-version` with the version that the header records (or another one), writes chosen bytes to the path after `-o`, and accepts `spirv-val`. Cases: (1) the fake writes the words of the header, parsed from its arrays: `main(["--check"])` returns 0; (2) the fake writes valid magic and other words: returns 1 and prints `FAIL:`; (3) the fake writes a module with a bad magic number: `SystemExit` whose text names "not a little-endian SPIR-V module"; (4) the fake reports another version: returns 77; (5) each `slangc` compile command holds the lists `spirv` and `common` of the flags file as contiguous runs, and each `spirv-val` command holds the list `spirv-val`. CTest: `test_imgui_spirv_check` runs the file with `Python3_EXECUTABLE`.
+- [ ] **Step 2: Run it to see it fail.** Before: case 5 fails (`read_flags` missing, and `main` takes no argv).
+- [ ] **Step 3: Implement.** The flags file. CMake reads it with `file(STRINGS)` at the top of `NoGraphicsAPI_slang.cmake`, splits each line with `separate_arguments(UNIX_COMMAND)`, sets the three variables, stops with `FATAL_ERROR` when one is missing, and adds the file to `CMAKE_CONFIGURE_DEPENDS`. `NoGraphicsAPI_compile_slang` uses the variables in place of the literals: the Metal branch keeps its own `-target metal` flags and uses `common`. The script gets `read_flags`, `main(argv)`, and a magic check that stays in `compile_stage`.
+- [ ] **Step 4: Run it to see it pass.** Reconfigure `build-dev`, build, `ctest --test-dir build-dev -R '^test_imgui_spirv'`. After: both pass.
+- [ ] **Step 5: Mutants.** (a) drop the magic check: case 3 fails. (b) `--check` returns 0 on a difference: case 2 fails. (c) the script hardcodes `-capability spvDescriptorHeapEXT` again and the flags file loses it: case 5 fails.
+- [ ] **Step 6: Docs and commit.** `docs/imgui.md` section "Shader": the flags file, and the two tests. Commit `build(imgui): one Slang flag file for CMake and write_imgui_spirv.py (nga-col.21)`.
 
 ### Task 5: Record time and dense atlas updates (nga-col.25)
 
