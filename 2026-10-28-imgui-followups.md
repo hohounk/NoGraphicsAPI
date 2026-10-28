@@ -1,0 +1,201 @@
+# ImGui Backend Follow-ups Implementation Plan
+
+> **For agentic workers:** Execution is tracked in bd (beads), not by checkbox state. The batch epic is `nga-col.26`. Each task below is one bead that nga-col.26 tracks, and each bead gets bd child tasks (`bd create --parent <bead>`). Work them with `bd update <id> --claim` and `bd close`. The checkbox (`- [ ]`) syntax below is for human readability.
+
+**Goal:** Finish the gaps that the nga-col.16 review left in the Dear ImGui backend, so torus-engine and later consumers can draw pixel art unfiltered, show their own GPU textures, trust one Slang flag source, and get sRGB detection and atlas uploads that do not need a hand-kept list.
+
+**Rejected alternatives:**
+- A core topic for `TextureFormatInfo::srgb`: the owner chose to keep the commit on `imgui-backend` (2026-10-28).
+- A second sampler slot read by the shader through a constant index per PSO: it doubles the PSO. A root field switches the sampler for each draw.
+- Compiling the backend shader in CMake through `NoGraphicsAPI_compile_slang`: the owner rejected it. Consumers must build with no `slangc`, so the SPIR-V stays embedded.
+- A change to core `draw_indexed` that skips an unchanged root or index binding: out of scope for this topic (owner, 2026-10-28). nga-col.25 records the reason and the numbers.
+
+**Architecture:** All five changes edit `utility/src/imgui_impl_nographicsapi.cpp`, so they run in sequence on the topic branch `imgui-backend`. The sampler heap grows to two entries and `ImGuiNgaRoot` gets a sampler index. The slot table of the backend gets caller-owned entries. The Slang flags move to one checked-in file that CMake and the generator both read.
+
+**Tech Stack:** C++20, Vulkan 1.4 through NoGraphicsAPI, Slang 2026.18.3 and SPIRV-Tools, Dear ImGui v1.93.0-docking (`b916186`), CMake and CTest, Python 3 (`unittest`) for the generator test.
+
+**Spec:** the section "Spec" below. The owner approved the design in session nga-col.16-exec on 2026-10-28 (handoff on bead `nga-col.26`).
+
+**Detail horizon:** Task 1 carries full TDD depth. Tasks 2 to 5 are tapered to their frozen contracts and get specified in this file, in a separate commit, immediately before their work starts.
+
+No `Suite:` is declared. The suite needs a GPU and three CMake configurations. Each task builds and runs the tests it names in the build directory `build-dev` of the topic worktree. The Gate from the fork `CLAUDE.md` runs after each task. Self-Review item 7 (rehearsal) is skipped for that reason.
+
+## Global Constraints
+
+- Code rules: `AGENTS.md` of the topic worktree. No standard-library headers except `<initializer_list>`, no lambdas, no exceptions, designated initializers, `Span` by value, 160-column lines.
+- Commit on `imgui-backend` only, in `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend`. Do not merge into `presentation-imgui` or `integration`. Do not push.
+- Read every anchor in the topic worktree, not in the main checkout (nga-col.15).
+- The Gate of the fork `CLAUDE.md` runs after each task. The Release line names `test_debug_utils`, which this topic does not have: build and run `test_startup_failures` only there, and say so in the bead note.
+- An offline Gate adds `-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src` (a checkout of `b916186`).
+- After a shader change, run `tools/write_imgui_spirv.py` and commit the header with the shader.
+
+## Spec
+
+1. **sRGB flag (nga-col.24).** `gpu::TextureFormatInfo` gets `bool srgb = false` after `stencil`. `get_texture_format_info` sets it for every `Format` whose name ends in `_srgb`: `r8_srgb`, `rg8_srgb`, `rgba8_srgb`, `bgra8_srgb`, `astc_4x4_srgb`, `bc3_srgb`, `bc7_srgb`. The struct stays 16 bytes. The backend sets `BackendData::srgb` from `get_texture_format_info(info->colorFormat).srgb`. `docs/imgui.md` names the rule, not the list of four.
+2. **Sampler callbacks (nga-col.20).** The sampler descriptor heap has 2 entries: 0 linear, 1 nearest, both clamp to edge. `ImGuiNgaRoot` gets `uint32 sampler` after `srgb`, and the fragment shader samples with `gpu_sampler(root.sampler)`. The root grows from 32 to 40 bytes (36 plus padding to the 8-byte pointer alignment). Init sets `DrawCallback_SetSamplerLinear` and `DrawCallback_SetSamplerNearest` of the platform IO to two empty backend functions, and Shutdown clears them. `RenderDrawData` recognizes both by address and never calls them. Each one sets the sampler of the draws that follow it. `DrawCallback_ResetRenderState` and the start of each `RenderDrawData` select linear. A new root starts when the texture, the vertex pointer or the sampler changes.
+3. **User GPU textures (nga-col.19).** `ImTextureID ImGui_ImplNoGraphicsAPI_AddTexture(gpu::Texture* texture)` writes a sampled descriptor of the caller texture into a free slot of the slot table and returns the slot. `void ImGui_ImplNoGraphicsAPI_RemoveTexture(ImTextureID id)` frees that slot. The caller keeps ownership: the slot is marked as external, `release_texture` asserts that it never sees an external slot, and Shutdown destroys no external texture. The caller creates the texture with `TextureUsage::sampled`, makes it readable by the fragment stage before `RenderDrawData`, and calls `RemoveTexture` only after no frame in flight uses the id. Added textures count toward `maxTextures`.
+4. **One Slang flag source (nga-col.21).** A checked-in file `examples/NoGraphicsAPI_slang_flags.txt` holds three lines: the flags common to every target, the SPIR-V target flags of `slangc`, and the flags of `spirv-val`. `NoGraphicsAPI_compile_slang` reads it at configure time and lists it as a dependency of each compile. `tools/write_imgui_spirv.py` reads the same file. A Python `unittest` drives `main(["--check"])` with an injected `subprocess.run`: one case where the compile output differs from the header (exit 1), one where the module has a bad magic number (the magic check fails), one where the version differs (exit 77), and one that asserts that the `slangc` and `spirv-val` command lines hold every flag of the file. It needs no compiler, and CTest runs it as `test_imgui_spirv_check`.
+5. **Efficiency (nga-col.25).** A test case `record_time` builds the ImGui demo window and reports the mean CPU time of `RenderDrawData` over 1000 frames. It runs once before and once after the change. `UpdateTextures` uploads `ImTextureData::UpdateRect` as one rect when its area is at most 2 times the sum of the areas of `Updates`, and each rect of `Updates` otherwise. Core `draw_indexed` does not change. The bead records that decision and the numbers.
+
+---
+
+### Task 1: sRGB flag in TextureFormatInfo (nga-col.24)
+
+**Status:** specified
+**Spec-base:** 9c52dc0eb1b031fa91c353a130a3d5b4e35e4138
+
+**Deliverable:** `TextureFormatInfo::srgb` exists, is set for every `_srgb` format, and the ImGui backend reads it instead of a list of four formats.
+
+**Acceptance criteria:**
+- A compile-time check in `tests/api_test.cpp` loops over every `Format` and fails when `srgb` differs from "the name ends in `_srgb`".
+- `test_imgui_backend_srgb` and `test_api` pass.
+- `ImGui_ImplNoGraphicsAPI_Init` names no `_srgb` format.
+
+**Files:**
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (`struct TextureFormatInfo`, `get_texture_format_info`)
+- Modify: `utility/src/imgui_impl_nographicsapi.cpp` (`ImGui_ImplNoGraphicsAPI_Init`)
+- Modify: `docs/imgui.md` (section "sRGB targets")
+- Test: `tests/api_test.cpp` (`texture_formats`, `valid_texture_formats`, the `TextureFormatInfo` layout assert)
+
+**Interfaces:**
+- Consumes: `gpu::get_texture_format_info(Format) -> TextureFormatInfo` (existing).
+- Produces: `bool TextureFormatInfo::srgb`, at offset 14.
+
+**Assumptions:**
+- A1: `texture_formats` in `tests/api_test.cpp` lists every format in enum order, and a static_assert checks that order (observed at 9c52dc0).
+
+- [ ] **Step 1: Write the failing test.** In `tests/api_test.cpp`, add a name table beside `texture_formats` and a constexpr check:
+
+```cpp
+constexpr const char* texture_format_names[] = {
+    "r8_srgb", "rg8_srgb", "rgba8_srgb", "bgra8_srgb", "rgba4_unorm", "r5g5b5a1_unorm", "r5g6b5_unorm", "r8_unorm", "rg8_unorm", "rgba8_unorm",
+    "bgra8_unorm", "r16_unorm", "rg16_unorm", "rgba16_unorm", "r8_uint", "rg8_uint", "rgba8_uint", "bgra8_uint", "r16_uint", "rg16_uint",
+    "rgba16_uint", "r32_uint", "rg32_uint", "rgba32_uint", "r16_float", "rg16_float", "rgba16_float", "r32_float", "rg32_float", "rgba32_float",
+    "rgb10a2_unorm", "rg11b10_float", "d16_unorm", "d24_unorm_s8_uint", "d32_float", "s8_uint", "d32_float_s8_uint", "eac_rg", "astc_4x4_srgb",
+    "astc_4x4_unorm", "bc3_srgb", "bc3_unorm", "bc5_rg", "bc6h_ufloat", "bc6h_sfloat", "bc7_srgb", "bc7_unorm",
+};
+static_assert(sizeof(texture_format_names) / sizeof(texture_format_names[0]) == texture_format_count);
+
+constexpr bool ends_with_srgb(const char* name) noexcept
+{
+    size_t length = 0;
+    while (name[length]) ++length;
+    return length >= 5 && name[length - 5] == '_' && name[length - 4] == 's' && name[length - 3] == 'r' && name[length - 2] == 'g' && name[length - 1] == 'b';
+}
+
+constexpr bool srgb_matches_format_names() noexcept
+{
+    for (size_t index = 0; index < texture_format_count; ++index)
+        if (gpu::get_texture_format_info(texture_formats[index]).srgb != ends_with_srgb(texture_format_names[index])) return false;
+    return true;
+}
+static_assert(srgb_matches_format_names());
+```
+
+Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
+
+- [ ] **Step 2: Run it to see it fail.** `cmake --build build-dev --target test_api`. Expected: a compile error, `no member named 'srgb'`.
+
+- [ ] **Step 3: Implement.** Add `bool srgb = false;` after `stencil` in `TextureFormatInfo`. In each `return` of `get_texture_format_info` whose case list holds an `_srgb` format, add `.srgb = format == Format::r8_srgb` (and so on for that case list). The 4x4 block case gets `.srgb = format == Format::astc_4x4_srgb || format == Format::bc3_srgb || format == Format::bc7_srgb`.
+
+- [ ] **Step 4: Run it to see it pass.** `cmake --build build-dev --target test_api && ctest --test-dir build-dev -R '^test_api$'`. Expected: build succeeds, test passes.
+
+- [ ] **Step 5: Switch the backend.** In `ImGui_ImplNoGraphicsAPI_Init`, replace the four comparisons with `.srgb = gpu::get_texture_format_info(info->colorFormat).srgb,`. Update the section "sRGB targets" of `docs/imgui.md`: an `_srgb` color format gets the conversion. Run `cmake --build build-dev && ctest --test-dir build-dev -R '^test_imgui_backend'`. Expected: all pass.
+
+- [ ] **Step 6: Commit.** `feat(core): add srgb to TextureFormatInfo, read it in the ImGui backend (nga-col.24)`.
+
+### Task 2: Sampler callbacks (nga-col.20)
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The backend supports `DrawCallback_SetSamplerLinear` and `DrawCallback_SetSamplerNearest`.
+
+**Acceptance criteria:**
+- Init sets both callbacks, and Shutdown sets both to `nullptr`.
+- A test draws a 4x4 texture enlarged under the nearest callback and under the linear callback. The nearest image holds only the 4 texel colors along a row, the linear image holds a blended pixel between two texels.
+- A `DrawCallback_ResetRenderState` after the nearest callback brings back linear sampling.
+- `test_imgui_spirv_embedded` passes after the header is written again, and every existing imgui case still passes.
+
+**Files (expected):**
+- Modify: `utility/src/imgui_impl_nographicsapi_shared.h`, `utility/src/imgui_impl_nographicsapi.slang`, `utility/src/imgui_impl_nographicsapi_spirv.h` (generated), `utility/src/imgui_impl_nographicsapi.cpp`
+- Modify: `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md` (root size 40, the callbacks)
+- Test: `tests/imgui_backend_test.cpp` (new case `sampler`), `tests/CMakeLists.txt` (case list)
+
+**Interfaces:**
+- Consumes: `ImGuiPlatformIO::DrawCallback_SetSamplerLinear`, `DrawCallback_SetSamplerNearest` (imgui v1.93.0).
+- Produces: `uint32 ImGuiNgaRoot::sampler` at offset 16, `sizeof(ImGuiNgaRoot) == 40`.
+
+**Assumptions:**
+- A1: `gpu_sampler(uint)` in `include/NoGraphicsAPI/shader.slang` takes a runtime index.
+- A2: imgui v1.93.0 calls neither callback itself; only a backend reads them.
+
+### Task 3: User GPU textures (nga-col.19)
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** `ImGui_ImplNoGraphicsAPI_AddTexture` and `ImGui_ImplNoGraphicsAPI_RemoveTexture` register and release a caller-owned `gpu::Texture`.
+
+**Acceptance criteria:**
+- A test renders a color into a texture on the GPU, registers it, draws it with `ImGui::Image`, and reads back that color from the target.
+- The same test removes the texture, and a later texture created by ImGui reuses the freed slot.
+- Shutdown with a registered texture still live does not destroy it (the test destroys it after Shutdown, with no validation error).
+- `docs/imgui.md` describes the two calls and no longer says that no such call exists.
+
+**Files (expected):**
+- Modify: `utility/src/imgui_impl_nographicsapi.cpp`, `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md`
+- Test: `tests/imgui_backend_test.cpp` (new case `user_texture`), `tests/CMakeLists.txt`
+
+**Interfaces:**
+- Consumes: `gpu::write_texture_descriptor(TextureDescriptorHeap*, uint32, Texture*, TextureDescriptorType)` (existing).
+- Produces: `IMGUI_IMPL_API ImTextureID ImGui_ImplNoGraphicsAPI_AddTexture(gpu::Texture* texture)`, `IMGUI_IMPL_API void ImGui_ImplNoGraphicsAPI_RemoveTexture(ImTextureID id)`.
+
+**Assumptions:**
+- A1: Shutdown and `release_texture` reach only slots of `ImTextureData` textures, through `ImGui::GetPlatformIO().Textures` and `UpdateTextures` (observed at 9c52dc0).
+
+### Task 4: One Slang flag source (nga-col.21)
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** `examples/NoGraphicsAPI_slang_flags.txt` is the one home of the Slang and `spirv-val` flags, and a compiler-free test covers the `--check` paths of the generator.
+
+**Acceptance criteria:**
+- `NoGraphicsAPI_compile_slang` and `tools/write_imgui_spirv.py` hold no literal copy of the flags of the file.
+- The examples and the tests still compile their shaders, and `test_imgui_spirv_embedded` still passes.
+- `test_imgui_spirv_check` passes, and a mutant that drops the magic check or returns 0 on a difference makes it fail.
+
+**Files (expected):**
+- Create: `examples/NoGraphicsAPI_slang_flags.txt`, `tools/write_imgui_spirv_test.py`
+- Modify: `examples/NoGraphicsAPI_slang.cmake`, `tools/write_imgui_spirv.py`, `tests/CMakeLists.txt`, `docs/imgui.md` (section "Shader")
+
+**Interfaces:**
+- Consumes: nothing new.
+- Produces: `main(argv: list[str] | None = None) -> int` in `tools/write_imgui_spirv.py`, and the file format: three lines `common <flags>`, `spirv <flags>`, `spirv-val <flags>`.
+
+**Assumptions:**
+- A1: `NoGraphicsAPI_compile_slang` is the only CMake function that runs `slangc` (to verify with a repo-wide grep before the change).
+
+### Task 5: Record time and dense atlas updates (nga-col.25)
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** A measured `RenderDrawData` record time for the demo window, before and after, and `UpdateTextures` uploading `UpdateRect` for dense updates.
+
+**Acceptance criteria:**
+- `test_imgui_backend record_time` prints the mean CPU time of `RenderDrawData` over 1000 demo-window frames.
+- A test case shows that a dense update (several adjacent rects) takes one upload of `UpdateRect`, and a sparse one keeps one upload per rect, by the bytes taken from the bump allocator.
+- The bead note holds the before and after numbers and the decision to keep core `draw_indexed` unchanged.
+
+**Files (expected):**
+- Modify: `utility/src/imgui_impl_nographicsapi.cpp`, `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md` (bump budget)
+- Test: `tests/imgui_backend_test.cpp` (cases `record_time`, `dense_update`), `tests/CMakeLists.txt`
+
+**Interfaces:**
+- Consumes: `ImTextureData::UpdateRect`, `ImTextureData::Updates` (imgui v1.93.0).
+- Produces: nothing.
+
+**Assumptions:**
+- A1: imgui sets `UpdateRect` to the bounding box of `Updates` (imgui.h v1.93.0 comment on `UpdateRect`).
