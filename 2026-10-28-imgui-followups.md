@@ -106,8 +106,8 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 
 ### Task 2: Sampler callbacks (nga-col.20)
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 169b0dd
 
 **Deliverable:** The backend supports `DrawCallback_SetSamplerLinear` and `DrawCallback_SetSamplerNearest`.
 
@@ -117,9 +117,10 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 - A `DrawCallback_ResetRenderState` after the nearest callback brings back linear sampling.
 - `test_imgui_spirv_embedded` passes after the header is written again, and every existing imgui case still passes.
 
-**Files (expected):**
-- Modify: `utility/src/imgui_impl_nographicsapi_shared.h`, `utility/src/imgui_impl_nographicsapi.slang`, `utility/src/imgui_impl_nographicsapi_spirv.h` (generated), `utility/src/imgui_impl_nographicsapi.cpp`
-- Modify: `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md` (root size 40, the callbacks)
+**Files:**
+- Modify: `utility/src/imgui_impl_nographicsapi_shared.h` (`ImGuiNgaRoot`), `utility/src/imgui_impl_nographicsapi.slang` (`fragmentMain`), `utility/src/imgui_impl_nographicsapi_spirv.h` (generated)
+- Modify: `utility/src/imgui_impl_nographicsapi.cpp` (`BackendData`, the callbacks, `ImGui_ImplNoGraphicsAPI_Init`, `ImGui_ImplNoGraphicsAPI_Shutdown`, `ImGui_ImplNoGraphicsAPI_RenderDrawData`)
+- Modify: `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h` (RenderDrawData comment), `docs/imgui.md` (bump budget, root, render state)
 - Test: `tests/imgui_backend_test.cpp` (new case `sampler`), `tests/CMakeLists.txt` (case list)
 
 **Interfaces:**
@@ -127,8 +128,18 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 - Produces: `uint32 ImGuiNgaRoot::sampler` at offset 16, `sizeof(ImGuiNgaRoot) == 40`.
 
 **Assumptions:**
-- A1: `gpu_sampler(uint)` in `include/NoGraphicsAPI/shader.slang` takes a runtime index.
+- A1: `gpu_sampler<T = SamplerState>(uint index)` in `include/NoGraphicsAPI/shader.slang` takes a runtime index (observed at 169b0dd).
 - A2: imgui v1.93.0 calls neither callback itself; only a backend reads them.
+
+**Design note.** The three backend callbacks must have different addresses, because `RenderDrawData` tells them apart by address. A linker with identical code folding (MSVC `/OPT:ICF`, lld `--icf=all`) merges functions with identical bodies. So the two sampler callbacks are not empty: each one writes its sampler index into `BackendData::sampler`, and `RenderDrawData` calls them. `reset_render_state` stays empty and is never called. `RenderDrawData` sets `sampler = 0` at its start and at each reset. A sampler callback is not a user callback, so it does not reset the cached scissor.
+
+- [ ] **Step 1: Write the failing test.** Case `sampler` in `tests/imgui_backend_test.cpp`, added to `test_cases` and to the CTest case list. A 4x4 RGBA32 user texture with columns red, green, blue, white. Each frame draws six 64x64 images with `ImDrawList::AddImage` on the foreground draw list, in this order: Z at (0, 80) with no callback before it; `SetSamplerNearest`, A at (0, 0); `ResetRenderState`, B at (64, 0); `SetSamplerNearest`, C at (128, 0); `SetSamplerLinear`, D at (192, 0); `SetSamplerNearest`, E at (64, 80). Two frames, read back the second. One texel spans 16 pixels. The pixel at x = base + 15, y = base + 8 is red under nearest, and a red-green blend under linear (about 135, 120, 0). The check `is_nearest(pixel)`: R >= 250 and G <= 5. The check `is_linear(pixel)`: R and G both in [64, 192]. Expect: A, C, E nearest; Z, B, D linear. Z proves that each `RenderDrawData` starts linear, because frame 1 ends with E under nearest. Also check that Init sets both platform IO callbacks and that Shutdown clears them.
+- [ ] **Step 2: Run it to see it fail.** `cmake --build build-dev --target test_imgui_backend && ctest --test-dir build-dev -R '^test_imgui_backend_sampler$' --output-on-failure`. Before: FAIL, "Init sets DrawCallback_SetSamplerNearest" (the callback is `nullptr`; with a `nullptr` callback `AddCallback` asserts, so the case checks the callbacks first and returns early).
+- [ ] **Step 3: Shader and root.** Add `uint32 sampler;` after `srgb` in `ImGuiNgaRoot`; change the root static_assert to 40. In `fragmentMain`, sample with `gpu_sampler(root.sampler)`. Run `tools/write_imgui_spirv.py`.
+- [ ] **Step 4: Backend.** Sampler heap of 2: entry 0 linear (existing), entry 1 `{.min_filter = nearest, .mag_filter = nearest, .mip_filter = nearest}` with clamp to edge. `BackendData::sampler`. Two callbacks `set_sampler_linear` and `set_sampler_nearest` that set it to 0 and 1. Init and Shutdown set and clear them. In `RenderDrawData`: `data` is non-const; `data->sampler = 0` before the loop; a reset sets it to 0; a sampler callback is called and then `continue`s without the scissor reset; the root comparison and the root fill include the sampler.
+- [ ] **Step 5: Run it to see it pass.** `cmake --build build-dev && ctest --test-dir build-dev -R '^test_imgui' --output-on-failure`. After: all pass, `test_imgui_spirv_embedded` included.
+- [ ] **Step 6: Mutants.** (a) the shader reads `gpu_sampler(0)` again (write the header again): the case fails on A. (b) `RenderDrawData` does not reset the sampler at its start: the case fails on Z.
+- [ ] **Step 7: Docs and commit.** Root 40 bytes, "a new root starts when the texture, the vertex pointer or the sampler changes", the two callbacks in "Render state". Commit `feat(imgui): DrawCallback_SetSamplerLinear and SetSamplerNearest (nga-col.20)`.
 
 ### Task 3: User GPU textures (nga-col.19)
 
