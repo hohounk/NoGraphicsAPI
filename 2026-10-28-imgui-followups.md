@@ -143,8 +143,8 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 
 ### Task 3: User GPU textures (nga-col.19)
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** d07db77
 
 **Deliverable:** `ImGui_ImplNoGraphicsAPI_AddTexture` and `ImGui_ImplNoGraphicsAPI_RemoveTexture` register and release a caller-owned `gpu::Texture`.
 
@@ -154,8 +154,9 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 - Shutdown with a registered texture still live does not destroy it (the test destroys it after Shutdown, with no validation error).
 - `docs/imgui.md` describes the two calls and no longer says that no such call exists.
 
-**Files (expected):**
-- Modify: `utility/src/imgui_impl_nographicsapi.cpp`, `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md`
+**Files:**
+- Modify: `utility/src/imgui_impl_nographicsapi.cpp` (`TextureSlot`, a new `allocate_slot`, `release_texture`, `ImGui_ImplNoGraphicsAPI_UpdateTextures`, the two new calls)
+- Modify: `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `docs/imgui.md` (section "Textures and root data")
 - Test: `tests/imgui_backend_test.cpp` (new case `user_texture`), `tests/CMakeLists.txt`
 
 **Interfaces:**
@@ -163,7 +164,14 @@ Extend the layout assert with `offsetof(gpu::TextureFormatInfo, srgb) == 14`.
 - Produces: `IMGUI_IMPL_API ImTextureID ImGui_ImplNoGraphicsAPI_AddTexture(gpu::Texture* texture)`, `IMGUI_IMPL_API void ImGui_ImplNoGraphicsAPI_RemoveTexture(ImTextureID id)`.
 
 **Assumptions:**
-- A1: Shutdown and `release_texture` reach only slots of `ImTextureData` textures, through `ImGui::GetPlatformIO().Textures` and `UpdateTextures` (observed at 9c52dc0).
+- A1: Shutdown and `release_texture` reach only slots of `ImTextureData` textures, through `ImGui::GetPlatformIO().Textures` and `UpdateTextures` (observed at d07db77). So an external slot needs a mark only for the asserts of `release_texture` and `RemoveTexture`.
+
+- [ ] **Step 1: Write the failing test.** Case `user_texture`. Create a 16x16 `rgba8_unorm` texture with usage `sampled | color_attachment`, a render view, `initialize_texture`, and a render pass that clears it to (0.25, 0.75, 0.5, 1). Barrier `color_output, color_write -> fragment, shader_read`. `AddTexture` returns an id other than `ImTextureID_Invalid`. Two frames: a window at (0, 0) with `ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground` holds `ImGui::Image(ImTextureRef(id), ImVec2(64, 64))`, so the image covers (8, 8)-(72, 72). Read back the second frame: the pixel (40, 40) is (64, 191, 128, 255) within 1. Then `RemoveTexture(id)`, register a 4x4 `ImTextureData`, run a frame: its `TexID` equals the freed id. Then `AddTexture` the same texture again, Shutdown, and destroy the texture and its heap and view after Shutdown. CTest fails on a validation error, so a Shutdown that destroyed the texture fails the case.
+- [ ] **Step 2: Run it to see it fail.** Before: a link error, `undefined reference to ImGui_ImplNoGraphicsAPI_AddTexture`.
+- [ ] **Step 3: Implement.** `TextureSlot` gets `bool external = false`. Move the slot scan of `UpdateTextures` into `uint32 allocate_slot(const BackendData&)`, with its assert. `AddTexture` asserts Init and a texture, takes a slot, stores `{.texture = texture, .external = true}`, writes the sampled descriptor, returns the slot. `RemoveTexture` asserts that the id names an external slot, and clears it. `release_texture` asserts that its slot is not external. Header comment: the caller owns the texture, creates it with `TextureUsage::sampled`, makes it readable by the fragment stage before `RenderDrawData`, calls `RemoveTexture` only after no frame in flight uses the id, and destroys the texture after `RemoveTexture` or Shutdown; the slot counts toward `maxTextures`.
+- [ ] **Step 4: Run it to see it pass.** `cmake --build build-dev && ctest --test-dir build-dev -R '^test_imgui' --output-on-failure`. After: all pass.
+- [ ] **Step 5: Mutants.** (a) `AddTexture` does not write the descriptor: the pixel check fails. (b) `RemoveTexture` does not clear the slot: the reuse check fails.
+- [ ] **Step 6: Docs and commit.** `docs/imgui.md`: replace "The backend has no call that adds a `gpu::Texture` that you create." with the two calls and their contract. `maxTextures` counts them. Commit `feat(imgui): AddTexture and RemoveTexture for caller-owned GPU textures (nga-col.19)`.
 
 ### Task 4: One Slang flag source (nga-col.21)
 
