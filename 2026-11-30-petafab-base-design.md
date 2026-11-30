@@ -1,0 +1,145 @@
+# Base the fork queue on upstream petafab
+
+## Intent
+
+The owner wants the local projects to follow Sebastian Aaltonen's development line, `upstream/petafab`, and not `upstream/main`. `petafab` has the newer
+features. The fork patch queue and `integration` move onto `petafab`. The only consumer that pins `integration` is torus-engine
+(`cmake/NoGraphicsApi.cmake`, `TORUS_NGA_TAG`, now `34b2be9`). Search: `grep -rli nographicsapi` over the `CMakeLists.txt` and `*.cmake` files under
+`~/katsepolygon`, outside this fork, `.deps/` and build directories.
+
+Value: torus-engine gets the upstream features before they reach `main`. The switch was worth it when torus-engine builds and runs on a
+`petafab`-based pin, and later syncs onto `petafab` cost about the same as syncs onto `main`.
+
+## Goals
+
+- A new branch `petafab` is a fast-forward mirror of `upstream/petafab`, with no fork commits.
+- Every topic of the queue replays onto `petafab`. `integration` is rebuilt from `petafab`.
+- `main` stays a fast-forward mirror of `upstream/main`.
+- `CLAUDE.md` names `petafab` as the base of the queue in the branch table, the rules, the branch check, the gate and the sync procedure.
+- The gate passes on the rebuilt `integration`.
+
+## Non-goals
+
+- Moving the torus-engine pin. That is a torus-engine session (see "Consumer").
+- Metal work. The owner has no Mac. A Metal conflict takes upstream's side.
+- New fork features.
+
+## Anti-goals
+
+- A fork commit on `petafab` or `main`.
+- A resolution that puts back an API that `petafab` removed, such as `DeviceCaps::storage_input_output16` or `examples/NoGraphicsAPI_slang.cmake`.
+- A resolution that exists only on `integration` (see nga-col.33).
+
+## Approaches
+
+- **A. Add a `petafab` mirror as the queue base (picked).** `main` stays a mirror, costs nothing, and shows when `petafab` lands upstream. Then the base
+  returns to `main` with no replay.
+- **B. Point `main` at `upstream/petafab` (rejected).** The name `main` would no longer mean upstream `main`, and every note and tool that says `main`
+  would be wrong. No gain over A.
+- **C. Keep `integration` on `main` and add `integration-petafab` (rejected).** Every topic needs two replays, two gates and two conflict resolutions at
+  each sync. The tag `pins/integration-<sha>` of the last `main`-based tip already gives a fallback pin.
+- **Cherry-pick single `petafab` features as topics (rejected).** The owner wants the whole development line, not single features.
+
+## Facts at the time of writing (2026-11-30)
+
+- `upstream/petafab` is `0e1ef38`. It is 40 commits ahead of `main` (`ffd9f2a`). `upstream/codex/macos-presentation` is an ancestor of it. Upstream
+  merges `main` into it from time to time. The last fetch fast-forwarded it (`e71b805..0e1ef38`), so it has not been rewritten.
+- 21 of the 40 commits touch `src/NoGraphicsAPIMetal.mm`.
+- Conflicts of each topic against `upstream/petafab`, from `git merge-tree --write-tree --name-only upstream/petafab <topic>`:
+
+| Topic | Commits on `main` | Conflicting files |
+|---|---|---|
+| `device-lost` | 2 | `src/NoGraphicsAPI.cpp`, `tests/startup_failures_test.cpp` |
+| `linux-wsi` | 12 | `docs/vulkan-support.md`, `src/NoGraphicsAPI.cpp`, `tests/startup_failures_test.cpp` |
+| `pr/16-fixes` | 6 | `NoGraphicsAPI.hpp`, `src/NoGraphicsAPI.cpp`, `tests/CMakeLists.txt`, `tests/api_test.cpp` |
+| `clang-warnings` | 3 | none |
+| `debug-utils` | 4 | `docs/vulkan-support.md`, `src/NoGraphicsAPI.cpp` |
+| `surface-formats` | 3 | `tests/startup_failures_test.cpp` |
+| `calibrated-timestamps` | 5 | `src/NoGraphicsAPI.cpp`, `tests/CMakeLists.txt` |
+| `imgui-backend` | 28 | `examples/NoGraphicsAPI_slang.cmake` (deleted by `petafab`), `tests/CMakeLists.txt` |
+
+  The merge-tree probe merges a whole topic at once. A commit-by-commit replay can conflict at other places.
+
+- `petafab` API changes that touch fork topics or the consumer:
+  - `DeviceCaps::root_alignment`. Vulkan roots align to `minUniformBufferOffsetAlignment`, not 16 (`d6e671b`). `BumpAllocator` gains
+    `allocate_root()` and a `root_alignment` argument with default 256.
+  - `DeviceCaps::storage_input_output16` is removed (`e71b805`, `8a6e30a`).
+  - `examples/NoGraphicsAPI_slang.cmake` is deleted. Vulkan shader variants are packaged in a new way (`2075d4a`).
+  - Startup reports only the missing required Vulkan extensions (`1d734a6`). This is near the startup code of `linux-wsi`, `device-lost` and
+    `surface-formats`.
+  - New: `DeviceDesc::vsync`, `set_swapchain_vsync`, `set_present_interval`, `signal_timeline`, `Access::host_write`, `Stage::dispatch_indirect`.
+
+## Design
+
+### Branch model
+
+`main` keeps its row. A new row for `petafab`: "Mirror of `upstream/petafab`. Base of the queue. Fast-forward only. No fork commits." Each "Replay onto
+`main`" in the table becomes "Replay onto `petafab`". A new topic starts from `petafab`.
+
+The branch check becomes:
+
+```bash
+git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
+```
+
+### Switch procedure
+
+This is the "Upstream sync" procedure with `petafab` as the new base:
+
+1. Precondition: the `integration` checkout has no uncommitted work. At the time of writing it holds a modified `examples/CMakeLists.txt` and an
+   untracked `examples/triangle_single/`. Their owner moves them to a topic or discards them before step 4.
+2. Create `petafab` from `upstream/petafab`.
+3. Tag the `integration` tip `pins/integration-<sha>`.
+4. Replay each topic onto `petafab` in the order of the sync procedure, commit by commit, in a worktree under `.worktrees/`. Resolve each conflict
+   by the adaptation rule: keep `petafab`'s API and change the patch. Drop a commit that `petafab` already covers. Record each resolution and each drop
+   with its reason in the commit message.
+5. Recreate the three `presentation-*` topics by merging their replayed parents, then replay their own commits.
+6. Rebuild `integration` from `petafab` by `--no-ff` merges in the same order, plus the `CLAUDE.md` commits. After each merge, `git rerere status` prints
+   nothing. A recorded resolution from `main` can apply to `petafab` code that differs. Check each replayed file before the commit.
+7. Run the gate. Run the branch check.
+8. Push only with the owner's yes, tag first, as `CLAUDE.md` says.
+
+### Points to check during the replay
+
+- `imgui-backend`: the backend writes its roots through `BumpAllocator` or its own heap. Each root must use `root_alignment`. Move the slang-cmake
+  changes to `petafab`'s new shader packaging. Run `test_root_layouts` (nga-col.38).
+- `pr/16-fixes`: every use of `storage_input_output16` goes. The PR diagnostics must not report a capability that `petafab` removed.
+- `linux-wsi`, `device-lost`, `surface-formats`: compare with `1d734a6` startup reporting and `8b810da` vsync. A topic commit that `petafab` makes
+  redundant is dropped.
+- `calibrated-timestamps`: its Metal `sampleTimestamps` part stays only if it still applies cleanly. Its Vulkan part is the one that counts.
+
+### Gate
+
+The gate commands stay. New `petafab` tests (`barrier_batch_test` and others) run in the suite. The gate rule about the single `FAILED:` line
+(`example_window_win32.cpp.o`) must be checked again against `petafab`'s examples. If the set of example files changed, update the rule in `CLAUDE.md`.
+
+### Upstream sync after the switch
+
+Step 1 becomes: `git fetch upstream`, fast-forward `main` to `upstream/main`, and fast-forward `petafab` to `upstream/petafab`. A non-fast-forward of
+`petafab` stops the sync, and the owner decides. When `upstream/main` contains the `petafab` tip, the owner can move the base back to `main`. That move
+needs no replay.
+
+### Consumer
+
+torus-engine moves `TORUS_NGA_TAG` in its own session, after the push. torus-engine calls `gpu::BumpAllocator(storage)` in `src/Gpu/FrameRing.cpp`.
+That still compiles, but each root that torus-engine binds must come from `allocate_root()` or meet `DeviceCaps::root_alignment`. This is a
+torus-engine task.
+
+## Testing
+
+The gate covers the fork. `test_root_layouts` and `test_debug_utils` cover the fork topics with the highest risk. A torus-engine build and run on the
+new pin covers the consumer.
+
+## Rollback
+
+Before a push, reset `integration` to the tag. After a push, torus-engine keeps the old pin, which the tag keeps fetchable.
+
+## Open beads that overlap
+
+`bd search petafab`, `bd search rebase` and `bd list --limit 0 --desc-contains petafab` in `nga` find nothing. `bd search sync` finds nga-col.33
+(closed). It gives the rule that a resolution must live on a topic.
+
+## Left to the builder
+
+- The resolution of each conflict, inside the rules above.
+- Which topic commits are redundant against `petafab`.
