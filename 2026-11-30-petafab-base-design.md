@@ -5,7 +5,10 @@
 The owner wants the local projects to follow Sebastian Aaltonen's development line, `upstream/petafab`, and not `upstream/main`. `petafab` has the newer
 features. The fork patch queue and `integration` move onto `petafab`. The only consumer that pins `integration` is torus-engine
 (`cmake/NoGraphicsApi.cmake`, `TORUS_NGA_TAG`, now `34b2be9`). Search: `grep -rli nographicsapi` over the `CMakeLists.txt` and `*.cmake` files under
-`~/katsepolygon`, outside this fork, `.deps/` and build directories.
+`~/katsepolygon`, outside this fork, `.deps/` and build directories. The same search finds one more project, `experiments/path-trace-triangle`. It
+pins nothing: it builds from this checkout through `NOGRAPHICSAPI_DIR` and includes `examples/NoGraphicsAPI_slang.cmake` (see "Consumers").
+
+Terms: `nga-col.N` is a bead (issue) in this repo's bd database `nga`. A "topic" is a branch of the fork patch queue, as `CLAUDE.md` lists them.
 
 Value: torus-engine gets the upstream features before they reach `main`. The switch was worth it when torus-engine builds and runs on a
 `petafab`-based pin, and later syncs onto `petafab` cost about the same as syncs onto `main`.
@@ -20,8 +23,11 @@ Value: torus-engine gets the upstream features before they reach `main`. The swi
 
 ## Non-goals
 
-- Moving the torus-engine pin. That is a torus-engine session (see "Consumer").
-- Metal work. The owner has no Mac. A Metal conflict takes upstream's side.
+- Changing a consumer. Each consumer changes in its own session (see "Consumers").
+- Metal work. The owner has no Mac. A conflict in upstream Metal code takes upstream's side. A fork API that has a Metal definition, such as
+  `calibrate_timestamps` in `src/NoGraphicsAPIMetal.mm`, keeps that definition, adapted to `petafab` by reading. The header declares it for every
+  backend, so a dropped definition breaks the Apple link. If the adaptation is not clear, the definition becomes a stub that returns zeros and sets
+  its cap to `false`. The commit message says that the Metal part is not compiled.
 - New fork features.
 
 ## Anti-goals
@@ -47,7 +53,7 @@ Value: torus-engine gets the upstream features before they reach `main`. The swi
 - 21 of the 40 commits touch `src/NoGraphicsAPIMetal.mm`.
 - Conflicts of each topic against `upstream/petafab`, from `git merge-tree --write-tree --name-only upstream/petafab <topic>`:
 
-| Topic | Commits on `main` | Conflicting files |
+| Topic | Own commits ahead of `main` | Conflicting files |
 |---|---|---|
 | `device-lost` | 2 | `src/NoGraphicsAPI.cpp`, `tests/startup_failures_test.cpp` |
 | `linux-wsi` | 12 | `docs/vulkan-support.md`, `src/NoGraphicsAPI.cpp`, `tests/startup_failures_test.cpp` |
@@ -58,13 +64,20 @@ Value: torus-engine gets the upstream features before they reach `main`. The swi
 | `calibrated-timestamps` | 5 | `src/NoGraphicsAPI.cpp`, `tests/CMakeLists.txt` |
 | `imgui-backend` | 28 | `examples/NoGraphicsAPI_slang.cmake` (deleted by `petafab`), `tests/CMakeLists.txt` |
 
+  The three `presentation-*` topics merge two topics each: `presentation-device-lost` = `linux-wsi` + `device-lost`, `presentation-pr/16` =
+  `linux-wsi` + `pr/16-fixes`, `presentation-imgui` = `linux-wsi` + `imgui-backend`. Their probe against `upstream/petafab` (whole branch, parents
+  included) conflicts in `docs/vulkan-support.md`, `src/NoGraphicsAPI.cpp` and `tests/startup_failures_test.cpp`. `presentation-pr/16` adds
+  `NoGraphicsAPI.hpp`, `tests/CMakeLists.txt` and `tests/api_test.cpp`. `presentation-imgui` adds `examples/NoGraphicsAPI_slang.cmake`. Most of this
+  comes from the parents.
+
   The merge-tree probe merges a whole topic at once. A commit-by-commit replay can conflict at other places.
 
-- `petafab` API changes that touch fork topics or the consumer:
+- `petafab` API changes that touch fork topics or the consumers:
   - `DeviceCaps::root_alignment`. Vulkan roots align to `minUniformBufferOffsetAlignment`, not 16 (`d6e671b`). `BumpAllocator` gains
     `allocate_root()` and a `root_alignment` argument with default 256.
   - `DeviceCaps::storage_input_output16` is removed (`e71b805`, `8a6e30a`).
-  - `examples/NoGraphicsAPI_slang.cmake` is deleted. Vulkan shader variants are packaged in a new way (`2075d4a`).
+  - `examples/NoGraphicsAPI_slang.cmake` is deleted (`2075d4a`). `NoGraphicsAPI_compile_slang` moves to `cmake/NoGraphicsAPIShaders.cmake`, which
+    still finds `NOGRAPHICSAPI_SLANGC` and `NOGRAPHICSAPI_SPIRV_VAL`. It runs the compiler through a script that packages the Vulkan shader variants.
   - Startup reports only the missing required Vulkan extensions (`1d734a6`). This is near the startup code of `linux-wsi`, `device-lost` and
     `surface-formats`.
   - New: `DeviceDesc::vsync`, `set_swapchain_vsync`, `set_present_interval`, `signal_timeline`, `Access::host_write`, `Stage::dispatch_indirect`.
@@ -87,31 +100,47 @@ git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
 This is the "Upstream sync" procedure with `petafab` as the new base:
 
 1. Precondition: the `integration` checkout has no uncommitted work. At the time of writing it holds a modified `examples/CMakeLists.txt` and an
-   untracked `examples/triangle_single/`. Their owner moves them to a topic or discards them before step 4.
+   untracked `examples/triangle_single/`. The owner decides before step 4 whether they become a new topic, which joins the queue after
+   `imgui-backend`, or are discarded.
 2. Create `petafab` from `upstream/petafab`.
-3. Tag the `integration` tip `pins/integration-<sha>`.
-4. Replay each topic onto `petafab` in the order of the sync procedure, commit by commit, in a worktree under `.worktrees/`. Resolve each conflict
+3. Tag the `integration` tip `pins/integration-<sha>`. Tag the tip of each topic `pre-petafab/<topic>`, so that the old queue stays reachable after
+   the replay rewrites the topic branches in place.
+4. Replay each topic onto `petafab`, commit by commit, in a worktree under `.worktrees/`. The order is the one of the sync procedure in
+   `CLAUDE.md`: `device-lost`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`,
+   `imgui-backend`. Resolve each conflict
    by the adaptation rule: keep `petafab`'s API and change the patch. Drop a commit that `petafab` already covers. Record each resolution and each drop
    with its reason in the commit message.
 5. Recreate the three `presentation-*` topics by merging their replayed parents, then replay their own commits.
-6. Rebuild `integration` from `petafab` by `--no-ff` merges in the same order, plus the `CLAUDE.md` commits. After each merge, `git rerere status` prints
-   nothing. A recorded resolution from `main` can apply to `petafab` code that differs. Check each replayed file before the commit.
-7. Run the gate. Run the branch check.
+6. Rebuild `integration` from `petafab` by `--no-ff` merges in the same order, then the three `presentation-*` topics. `CLAUDE.md` exists only on
+   `integration`, in direct commits, which the branch check allows. Bring the file over in one commit with its current content, then commit the
+   `CLAUDE.md` edits of this spec on top. After each merge, `git rerere status` prints nothing. A recorded resolution from `main` can apply to
+   `petafab` code that differs. Before each merge commit, compare each file that rerere resolved with `git diff petafab -- <file>` and with the
+   merge message of the old joint on `pre-petafab` history.
+7. Run the gate of `CLAUDE.md`, section "Gate", from the root of this checkout. Run the branch check. It passes when it prints nothing.
 8. Push only with the owner's yes, tag first, as `CLAUDE.md` says.
 
 ### Points to check during the replay
 
-- `imgui-backend`: the backend writes its roots through `BumpAllocator` or its own heap. Each root must use `root_alignment`. Move the slang-cmake
-  changes to `petafab`'s new shader packaging. Run `test_root_layouts` (nga-col.38).
-- `pr/16-fixes`: every use of `storage_input_output16` goes. The PR diagnostics must not report a capability that `petafab` removed.
+- `imgui-backend`: the backend writes its roots with `bump.allocate<ImGuiNgaRoot>()` in `utility/src/imgui_impl_nographicsapi.cpp`. It changes to
+  `allocate_root`, and the `BumpAllocator` gets `DeviceCaps::root_alignment`. Run `test_root_layouts` (nga-col.38).
+- `imgui-backend`, the Slang flags: the topic keeps one source of Slang flags, `examples/NoGraphicsAPI_slang_flags.txt` (nga-col.21, spec
+  `2026-10-28-imgui-followups.md` item 4). The topic's changes to `examples/NoGraphicsAPI_slang.cmake` move into `cmake/NoGraphicsAPIShaders.cmake`.
+  That file reads the flag file, and `NoGraphicsAPI_compile_slang` and its packaging script use those flags. The flag file moves next to it, to
+  `cmake/`. These files follow the move: `tests/CMakeLists.txt`, `examples/CMakeLists.txt`, `tools/write_imgui_spirv.py`,
+  `tools/check_root_layouts.py` and `docs/imgui.md`. The topic exports the same `NOGRAPHICSAPI_SLANG_FLAGS_*` variables as today, so that a consumer
+  that compiles its own shaders changes only its `include` line.
+- `pr/16-fixes`: every use of `storage_input_output16` goes, also in `examples/device_info/device_info.cpp`, which this topic holds. The PR
+  diagnostics must not report a capability that `petafab` removed.
 - `linux-wsi`, `device-lost`, `surface-formats`: compare with `1d734a6` startup reporting and `8b810da` vsync. A topic commit that `petafab` makes
   redundant is dropped.
 - `calibrated-timestamps`: its Metal `sampleTimestamps` part stays only if it still applies cleanly. Its Vulkan part is the one that counts.
 
 ### Gate
 
-The gate commands stay. New `petafab` tests (`barrier_batch_test` and others) run in the suite. The gate rule about the single `FAILED:` line
-(`example_window_win32.cpp.o`) must be checked again against `petafab`'s examples. If the set of example files changed, update the rule in `CLAUDE.md`.
+The gate commands of `CLAUDE.md` stay. New `petafab` tests (`barrier_batch_test` and others) run in the suite. The gate rule about the single `FAILED:` line
+(`example_window_win32.cpp.o`) exists because the examples use a Win32 window on every platform except Apple, so that one file cannot compile on
+Linux. `petafab` still has `examples/common/example_window_win32.cpp`. If the examples step on `petafab` fails in another file, that is a gate
+failure to fix or to record in `CLAUDE.md` with its reason.
 
 ### Upstream sync after the switch
 
@@ -119,11 +148,17 @@ Step 1 becomes: `git fetch upstream`, fast-forward `main` to `upstream/main`, an
 `petafab` stops the sync, and the owner decides. When `upstream/main` contains the `petafab` tip, the owner can move the base back to `main`. That move
 needs no replay.
 
-### Consumer
+### Consumers
 
-torus-engine moves `TORUS_NGA_TAG` in its own session, after the push. torus-engine calls `gpu::BumpAllocator(storage)` in `src/Gpu/FrameRing.cpp`.
+torus-engine moves `TORUS_NGA_TAG` in its own session, after the push. That session reads `CLAUDE.md` of this fork for the branch model. The
+torus-engine spec `docs/superpowers/specs/2026-10-16-nographicsapi-integration-branch-design.md` still says that `integration` is never rewritten, and
+`CLAUDE.md` superseded that before this spec. torus-engine calls `gpu::BumpAllocator(storage)` in `src/Gpu/FrameRing.cpp`.
 That still compiles, but each root that torus-engine binds must come from `allocate_root()` or meet `DeviceCaps::root_alignment`. This is a
 torus-engine task.
+
+`experiments/path-trace-triangle` builds from this checkout, so it breaks when this checkout moves to the new `integration`. It changes its
+`include` line to `cmake/NoGraphicsAPIShaders.cmake` in its own session, right after the switch. It uses the exported
+`NOGRAPHICSAPI_SLANG_FLAGS_*` variables, which the topic keeps.
 
 ## Testing
 
@@ -132,7 +167,7 @@ new pin covers the consumer.
 
 ## Rollback
 
-Before a push, reset `integration` to the tag. After a push, torus-engine keeps the old pin, which the tag keeps fetchable.
+Before a push, reset `integration` to `pins/integration-<sha>` and each topic to its `pre-petafab/<topic>` tag. After a push, torus-engine keeps the old pin, which the tag keeps fetchable.
 
 ## Open beads that overlap
 
