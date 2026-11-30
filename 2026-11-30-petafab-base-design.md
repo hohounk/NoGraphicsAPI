@@ -1,3 +1,12 @@
+---
+spec-review:
+  reviewers: [comprehension, zoom-out, code-reality]
+  missing: []
+  kept: 16
+  rejected: 0
+  deferred: []
+---
+
 # Base the fork queue on upstream petafab
 
 ## Intent
@@ -77,7 +86,11 @@ Value: torus-engine gets the upstream features before they reach `main`. The swi
     `allocate_root()` and a `root_alignment` argument with default 256.
   - `DeviceCaps::storage_input_output16` is removed (`e71b805`, `8a6e30a`).
   - `examples/NoGraphicsAPI_slang.cmake` is deleted (`2075d4a`). `NoGraphicsAPI_compile_slang` moves to `cmake/NoGraphicsAPIShaders.cmake`, which
-    still finds `NOGRAPHICSAPI_SLANGC` and `NOGRAPHICSAPI_SPIRV_VAL`. It runs the compiler through a script that packages the Vulkan shader variants.
+    still finds `NOGRAPHICSAPI_SLANGC` and `NOGRAPHICSAPI_SPIRV_VAL`. It runs the compiler through a script that packages the Vulkan shader variants
+    into one `.shader` file: native descriptor-heap SPIR-V plus descriptor-buffer SPIR-V. PSO creation still accepts raw SPIR-V on a device with a
+    native descriptor heap (`src/NoGraphicsAPI.cpp` on `petafab`, the PSO stage code path, and `docs/slang.md`). Both GPUs of this host, the RTX 3090
+    (driver 620.73.04) and RADV Raphael (Mesa 26.2.7), report `VK_EXT_descriptor_heap` in `vulkaninfo`. So the consumers that load raw `.spv` keep
+    working here, and the packaged format is needed only for a device without a descriptor heap.
   - Startup reports only the missing required Vulkan extensions (`1d734a6`). This is near the startup code of `linux-wsi`, `device-lost` and
     `surface-formats`.
   - New: `DeviceDesc::vsync`, `set_swapchain_vsync`, `set_present_interval`, `signal_timeline`, `Access::host_write`, `Stage::dispatch_indirect`.
@@ -100,8 +113,9 @@ git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
 This is the "Upstream sync" procedure with `petafab` as the new base:
 
 1. Precondition: the `integration` checkout has no uncommitted work. At the time of writing it holds a modified `examples/CMakeLists.txt` and an
-   untracked `examples/triangle_single/`. The owner decides before step 4 whether they become a new topic, which joins the queue after
-   `imgui-backend`, or are discarded.
+   untracked `examples/triangle_single/`. Before step 4, the owner moves them out of this checkout (a WIP commit on a scratch branch) or discards
+   them. They are not part of this switch. If they are kept, they become a new topic after the switch, which starts from `petafab` and joins the
+   queue, the order lists and the `CLAUDE.md` table then.
 2. Create `petafab` from `upstream/petafab`.
 3. Tag the `integration` tip `pins/integration-<sha>`. Tag the tip of each topic `pre-petafab/<topic>`, so that the old queue stays reachable after
    the replay rewrites the topic branches in place.
@@ -123,17 +137,18 @@ This is the "Upstream sync" procedure with `petafab` as the new base:
 
 - `imgui-backend`: the backend writes its roots with `bump.allocate<ImGuiNgaRoot>()` in `utility/src/imgui_impl_nographicsapi.cpp`. It changes to
   `allocate_root`, and the `BumpAllocator` gets `DeviceCaps::root_alignment`. Run `test_root_layouts` (nga-col.38).
-- `imgui-backend`, the Slang flags: the topic keeps one source of Slang flags, `examples/NoGraphicsAPI_slang_flags.txt` (nga-col.21, spec
-  `2026-10-28-imgui-followups.md` item 4). The topic's changes to `examples/NoGraphicsAPI_slang.cmake` move into `cmake/NoGraphicsAPIShaders.cmake`.
-  That file reads the flag file, and `NoGraphicsAPI_compile_slang` and its packaging script use those flags. The flag file moves next to it, to
-  `cmake/`. These files follow the move: `tests/CMakeLists.txt`, `examples/CMakeLists.txt`, `tools/write_imgui_spirv.py`,
-  `tools/check_root_layouts.py` and `docs/imgui.md`. The topic exports the same `NOGRAPHICSAPI_SLANG_FLAGS_*` variables as today, so that a consumer
-  that compiles its own shaders changes only its `include` line.
+- `imgui-backend`, the Slang flags: the topic does not edit `cmake/NoGraphicsAPIShaders.cmake` or its packaging script, so that later syncs do not
+  conflict in the newest upstream shader code. The topic adds one file of its own, `cmake/NoGraphicsAPI_slang_flags.cmake`. It includes upstream's
+  file, reads `examples/NoGraphicsAPI_slang_flags.txt` (which stays where it is), and exports the same `NOGRAPHICSAPI_SLANG_FLAGS_*` variables as
+  today. `tests/CMakeLists.txt` and `examples/CMakeLists.txt` include the new file in place of `examples/NoGraphicsAPI_slang.cmake`, and `docs/imgui.md`
+  names it. `tools/write_imgui_spirv.py` and `tools/check_root_layouts.py` do not change. This narrows nga-col.21 (spec `2026-10-28-imgui-followups.md`
+  item 4): the flag file stays the one source for the fork's tools, the fork's own shader rules and the consumers, but upstream's
+  `NoGraphicsAPI_compile_slang` uses upstream's flags. A difference between the two flag sets is recorded in the topic commit message.
 - `pr/16-fixes`: every use of `storage_input_output16` goes, also in `examples/device_info/device_info.cpp`, which this topic holds. The PR
   diagnostics must not report a capability that `petafab` removed.
 - `linux-wsi`, `device-lost`, `surface-formats`: compare with `1d734a6` startup reporting and `8b810da` vsync. A topic commit that `petafab` makes
   redundant is dropped.
-- `calibrated-timestamps`: its Metal `sampleTimestamps` part stays only if it still applies cleanly. Its Vulkan part is the one that counts.
+- `calibrated-timestamps`: its Metal `sampleTimestamps` definition follows the Metal rule of the Non-goals: adapt it, or else stub it. Never drop it.
 
 ### Gate
 
@@ -157,7 +172,7 @@ That still compiles, but each root that torus-engine binds must come from `alloc
 torus-engine task.
 
 `experiments/path-trace-triangle` builds from this checkout, so it breaks when this checkout moves to the new `integration`. It changes its
-`include` line to `cmake/NoGraphicsAPIShaders.cmake` in its own session, right after the switch. It uses the exported
+`include` line to `cmake/NoGraphicsAPI_slang_flags.cmake` in its own session, right after the switch. It uses the exported
 `NOGRAPHICSAPI_SLANG_FLAGS_*` variables, which the topic keeps.
 
 ## Testing
@@ -167,7 +182,9 @@ new pin covers the consumer.
 
 ## Rollback
 
-Before a push, reset `integration` to `pins/integration-<sha>` and each topic to its `pre-petafab/<topic>` tag. After a push, torus-engine keeps the old pin, which the tag keeps fetchable.
+Before a push, reset `integration` to `pins/integration-<sha>` and each topic to its `pre-petafab/<topic>` tag. After a push, torus-engine keeps the
+old pin, which the tag keeps fetchable. `experiments/path-trace-triangle` can point `NOGRAPHICSAPI_DIR` at a worktree of `pins/integration-<sha>`
+until it is fixed. A fix for the old pin starts a branch from the `pre-petafab/<topic>` tag. It does not land in the queue.
 
 ## Open beads that overlap
 
