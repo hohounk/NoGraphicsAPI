@@ -171,8 +171,10 @@ torus-engine spec `docs/superpowers/specs/2026-10-16-nographicsapi-integration-b
 That still compiles, but each root that torus-engine binds must come from `allocate_root()` or meet `DeviceCaps::root_alignment`. This is a
 torus-engine task.
 
-`experiments/path-trace-triangle` builds from this checkout, so it breaks when this checkout moves to the new `integration`. It changes its
-`include` line to `cmake/NoGraphicsAPI_slang_flags.cmake` in its own session, right after the switch. It uses the exported
+`experiments/path-trace-triangle` builds from this checkout, so it breaks when this checkout moves to the new `integration`. To leave no gap,
+the switch first adds a detached worktree of `pins/integration-<sha>` at `.worktrees/pre-petafab-integration`, and the experiment builds from it
+with `-DNOGRAPHICSAPI_DIR=<that path>` until its fix lands (owner decision, 2026-11-30). The fix changes its `include` line to
+`cmake/NoGraphicsAPI_slang_flags.cmake` in its own session, right after the switch. Then the frozen worktree is removed. The tag stays. It uses the exported
 `NOGRAPHICSAPI_SLANG_FLAGS_*` variables, which the topic keeps.
 
 ## Testing

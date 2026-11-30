@@ -62,12 +62,13 @@ No `Suite:` is declared. The repository has no test runner. Each task builds and
 **Status:** specified
 **Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
-**Deliverable:** A local branch `petafab` equal to `upstream/petafab`, a tag `pins/integration-<sha>` on the current `integration` tip, and a tag `pre-petafab/<topic>` on the tip of each of the 11 topics.
+**Deliverable:** A local branch `petafab` equal to `upstream/petafab`, a tag `pins/integration-<sha>` on the current `integration` tip, a tag `pre-petafab/<topic>` on the tip of each of the 11 topics, and a detached worktree `.worktrees/pre-petafab-integration` of that `pins/integration-<sha>` tag.
 
 **Acceptance criteria:**
 - `git rev-parse petafab` equals `git rev-parse upstream/petafab`, and `petafab` tracks `upstream/petafab`.
 - The tag `pins/integration-<short sha of integration>` points at the `integration` tip.
 - 11 tags `pre-petafab/<topic>` exist, each equal to the tip of its topic.
+- `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pre-petafab-integration` is a detached worktree at the `pins/integration-<sha>` commit. `experiments/path-trace-triangle` builds from it with `-DNOGRAPHICSAPI_DIR=<that path>` while the switch moves the main checkout.
 - The main checkout has no uncommitted change, or the task stopped and the owner was asked.
 
 **Files:**
@@ -75,7 +76,7 @@ No `Suite:` is declared. The repository has no test runner. Each task builds and
 
 **Interfaces:**
 - Consumes: the remote-tracking branch `upstream/petafab` (source: existing). The 11 topic branches of `CLAUDE.md` (source: existing).
-- Produces: branch `petafab`. Tag `pins/integration-<sha>`. Tags `pre-petafab/device-lost`, `pre-petafab/linux-wsi`, `pre-petafab/pr/16-fixes`, `pre-petafab/clang-warnings`, `pre-petafab/debug-utils`, `pre-petafab/surface-formats`, `pre-petafab/calibrated-timestamps`, `pre-petafab/imgui-backend`, `pre-petafab/presentation-device-lost`, `pre-petafab/presentation-pr/16`, `pre-petafab/presentation-imgui`.
+- Produces: branch `petafab`. Tag `pins/integration-<sha>`. Worktree `.worktrees/pre-petafab-integration` (detached, at that tag). Tags `pre-petafab/device-lost`, `pre-petafab/linux-wsi`, `pre-petafab/pr/16-fixes`, `pre-petafab/clang-warnings`, `pre-petafab/debug-utils`, `pre-petafab/surface-formats`, `pre-petafab/calibrated-timestamps`, `pre-petafab/imgui-backend`, `pre-petafab/presentation-device-lost`, `pre-petafab/presentation-pr/16`, `pre-petafab/presentation-imgui`.
 
 **Assumptions:**
 - A1: the main checkout at `/home/hoho/katsepolygon/forks/NoGraphicsAPI` is on `integration` (source: `git worktree list`, 2026-11-30).
@@ -135,9 +136,20 @@ done
 
 Before: `0`. After: `11`, and no `FAIL:` line.
 
-- [ ] **Step 6: Record the refs**
+- [ ] **Step 6: Add the frozen copy of the old `integration`**
 
-Append to the bd task notes the sha of `petafab`, the name of the `pins/integration-*` tag, and the output of `git for-each-ref --format='%(refname:short) %(objectname:short)' refs/tags/pre-petafab`. No commit: this task creates refs only.
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+test -e .worktrees/pre-petafab-integration && echo "exists" || git worktree add -q --detach .worktrees/pre-petafab-integration "$T"
+test "$(git -C .worktrees/pre-petafab-integration rev-parse HEAD)" = "$(git rev-parse "$T^{commit}")" && echo "frozen ok"
+git -C .worktrees/pre-petafab-integration ls-files --error-unmatch examples/NoGraphicsAPI_slang.cmake
+```
+
+Before: `git worktree list | grep -c pre-petafab-integration` prints `0`. After: `frozen ok`, and the last command prints `examples/NoGraphicsAPI_slang.cmake`, the file that `path-trace-triangle` includes. `T` is the tag name of step 4. If step 6 prints `exists`, check that the `test` line still prints `frozen ok`.
+
+- [ ] **Step 7: Record the refs**
+
+Append to the bd task notes the sha of `petafab`, the name of the `pins/integration-*` tag, the path of the frozen worktree, and the output of `git for-each-ref --format='%(refname:short) %(objectname:short)' refs/tags/pre-petafab`. No commit: this task creates refs only.
 
 ---
 
@@ -589,6 +601,6 @@ This section replaces Execution Handoff step 10. Run it after Task 13 closes.
 1. Report to the owner: the new `integration` sha, the range-diff summary of each topic, each dropped commit with its reason, each Metal stub, and the gate output.
 2. Ask the owner before any push. On a yes, push the tags first, in their own `git push origin <tags>`: `pins/integration-<sha>` and the `pre-petafab/*` tags. Then push the new branch `petafab`, then `--force-with-lease` each rewritten topic and `integration`.
 3. File one bead in torus-engine (`~/katsepolygon/torus-engine`, under its project epic for the NoGraphicsAPI fork, or its triage epic): move `TORUS_NGA_TAG` in `cmake/NoGraphicsApi.cmake` to the new `integration` sha, and allocate each bound root through `BumpAllocator::allocate_root` or to `DeviceCaps::root_alignment` (`src/Gpu/FrameRing.cpp` builds the `BumpAllocator`). Name the torus-engine spec `docs/superpowers/specs/2026-10-16-nographicsapi-integration-branch-design.md` as superseded on the rewrite model by the fork's `CLAUDE.md`.
-4. Tell the owner that `experiments/path-trace-triangle` stops configuring when this checkout moves to the new `integration`. Its fix is one line: include `cmake/NoGraphicsAPI_slang_flags.cmake` in place of `examples/NoGraphicsAPI_slang.cmake`. File a bead there if that project has a bd. Otherwise give the owner the line.
+4. Tell the owner that `experiments/path-trace-triangle` stops configuring from this checkout once Task 13 moves `integration`. Until its fix lands, it builds from the frozen copy: configure it with `-DNOGRAPHICSAPI_DIR=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pre-petafab-integration`. Its fix is one line: include `cmake/NoGraphicsAPI_slang_flags.cmake` in place of `examples/NoGraphicsAPI_slang.cmake`. File a bead there if that project has a bd. Otherwise give the owner the line. Once the fix lands, remove the frozen worktree with `git worktree remove .worktrees/pre-petafab-integration`. The tag stays.
 5. If the owner kept the `examples/` work of Task 1 step 1 on a scratch branch, file a bead under nga-col for a new topic. It starts from `petafab` and joins the queue, the order lists and the `CLAUDE.md` table.
 6. `bd close` the epic after the push, or leave it open with the state in its notes when the owner holds the push.
