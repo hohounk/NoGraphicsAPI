@@ -118,7 +118,8 @@ This is the "Upstream sync" procedure with `petafab` as the new base:
    queue, the order lists and the `CLAUDE.md` table then.
 2. Create `petafab` from `upstream/petafab`.
 3. Tag the `integration` tip `pins/integration-<sha>`. Tag the tip of each topic `pre-petafab/<topic>`, so that the old queue stays reachable after
-   the replay rewrites the topic branches in place.
+   the replay rewrites the topic branches in place. Add a detached worktree of `pins/integration-<sha>` at
+   `.worktrees/pre-petafab-integration` (see "Consumers").
 4. Replay each topic onto `petafab`, commit by commit, in a worktree under `.worktrees/`. The order is the one of the sync procedure in
    `CLAUDE.md`: `device-lost`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`,
    `imgui-backend`. Resolve each conflict
@@ -174,7 +175,10 @@ torus-engine task.
 `experiments/path-trace-triangle` builds from this checkout, so it breaks when this checkout moves to the new `integration`. To leave no gap,
 the switch first adds a detached worktree of `pins/integration-<sha>` at `.worktrees/pre-petafab-integration`, and the experiment builds from it
 with `-DNOGRAPHICSAPI_DIR=<that path>` until its fix lands (owner decision, 2026-11-30). The fix changes its `include` line to
-`cmake/NoGraphicsAPI_slang_flags.cmake` in its own session, right after the switch. Then the frozen worktree is removed. The tag stays. It uses the exported
+`cmake/NoGraphicsAPI_slang_flags.cmake` in its own session, right after the switch. That session sets `NOGRAPHICSAPI_DIR` back to this checkout,
+or uses a fresh build directory, because the `-D` value stays in the CMake cache. The fix relies on what the old file gave: the flag lists, which the
+fork file exports, and the tool-version gate, which `petafab`'s `cmake/NoGraphicsAPIShaders.cmake` keeps as `NoGraphicsAPI_require_tool_version`.
+After the fix configures against this checkout, the fork session removes the frozen worktree. The tag stays. It uses the exported
 `NOGRAPHICSAPI_SLANG_FLAGS_*` variables, which the topic keeps.
 
 ## Testing
@@ -185,8 +189,8 @@ new pin covers the consumer.
 ## Rollback
 
 Before a push, reset `integration` to `pins/integration-<sha>` and each topic to its `pre-petafab/<topic>` tag. After a push, torus-engine keeps the
-old pin, which the tag keeps fetchable. `experiments/path-trace-triangle` can point `NOGRAPHICSAPI_DIR` at a worktree of `pins/integration-<sha>`
-until it is fixed. A fix for the old pin starts a branch from the `pre-petafab/<topic>` tag. It does not land in the queue.
+old pin, which the tag keeps fetchable. `experiments/path-trace-triangle` builds from `.worktrees/pre-petafab-integration` until it is fixed. If that
+worktree was removed already, recreate it from the tag. A fix for the old pin starts a branch from the `pre-petafab/<topic>` tag. It does not land in the queue.
 
 ## Open beads that overlap
 
