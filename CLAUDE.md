@@ -171,6 +171,11 @@ it here.
    local to this clone and has no backup. When it is lost, the merge message
    holds the resolution.
 5. Consumers move their pin to the new `integration` SHA.
+6. Remove the scratch worktrees of the sync. For each one, make sure that
+   `git -C <worktree> status --porcelain` prints nothing. Then run
+   `git worktree remove <worktree>`. A tag or a branch must still hold its
+   commit. Check: `git worktree list | grep 'detached HEAD'` prints nothing,
+   apart from a worktree that the owner keeps on purpose.
 
 The base is `petafab` while `upstream/main` lacks its tip. Once
 `git merge-base --is-ancestor upstream/petafab upstream/main` exits 0, the
