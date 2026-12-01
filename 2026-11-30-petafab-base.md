@@ -2817,8 +2817,8 @@ Expected: `note45=ok`, `note14=ok`, `clean`, and no status lines. `bd show nga-c
 
 Added 2026-12-01 by owner decision. It runs after Task 14 on the same branch and before Task 13.
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 8807a0163aa877502c6f3300d26343132d7d5488
 
 **Deliverable:** The branch `upstream-test-fixes` holds a second commit that makes the consumer project of `tests/shader_install_test.py` build without the GNU ld `--dependency-file`, so that `test_shader_install` passes while its consumer path keeps its spaces.
 
@@ -2829,7 +2829,7 @@ Added 2026-12-01 by owner decision. It runs after Task 14 on the same branch and
 - `ctest -R '^test_startup_failures$'` still passes on the branch.
 - The notes of bug nga-col.46 name the commit sha.
 
-**Files (expected):**
+**Files:**
 - Modify: `tests/shader_install_test.py`
 
 **Interfaces:**
@@ -2839,6 +2839,164 @@ Added 2026-12-01 by owner decision. It runs after Task 14 on the same branch and
 **Assumptions:**
 - A1: CMake 4.3.4 with Ninja and GNU ld 2.45.1 writes `-Wl,--dependency-file` with unescaped spaces, and a consumer configured with `-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF` builds twice with no cycle (source: orchestrator repro of 2026-12-01, bug nga-col.46).
 - A2: the test writes the consumer `CMakeLists.txt` from a Python string literal in `tests/shader_install_test.py` (source: `git show petafab:tests/shader_install_test.py`).
+- A3 (added at specification, verified 2026-12-01): the host has CMake 4.3.4, GNU ld 2.45.1 and Ninja 1.13.2. `upstream-test-fixes` is `8807a01` with 1 commit on `petafab`, and `tests/shader_install_test.py` is the same as on `petafab`. `/usr/share/cmake/Modules/Linker/GNU.cmake` turns `CMAKE_CXX_LINK_DEPENDS_USE_LINKER` on when ld offers `--dependency-file`; the generic variable `CMAKE_LINK_DEPENDS_USE_LINKER`, set in the consumer `CMakeLists.txt` after `project()`, turns it off. No topic of the queue changes `tests/shader_install_test.py` (`git log <merge-base>..<topic> -- tests/shader_install_test.py` for the 11 topics), and no file of `petafab` names `LINK_DEPENDS_USE_LINKER` (`git grep`). A trial in a detached worktree of `upstream-test-fixes` measured: with `-DCMAKE_BUILD_TYPE=Debug`, a full build takes seconds; `test_shader_install` fails with the cycle before; after the line `set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)` below `project(InstalledConsumer LANGUAGES CXX)`, it passes, and `test_startup_failures` passes; the same fix passes with no `CMAKE_BUILD_TYPE` (the gate build); the revert-the-fix mutant gives `KILLED`.
+
+- [ ] **Step 1: Check the branch and the worktree, and make the scratch directory**
+
+```bash
+R=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$R/.worktrees/upstream-test-fixes
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$R" rev-parse upstream-test-fixes
+git -C "$R" rev-list --count petafab..upstream-test-fixes
+git -C "$R" diff --name-only petafab upstream-test-fixes -- tests/shader_install_test.py | wc -l
+grep -c '^project(InstalledConsumer LANGUAGES CXX)$' "$W/tests/shader_install_test.py"
+grep -c '^set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)$' "$W/tests/shader_install_test.py"
+git -C "$W" status --porcelain
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: `upstream-test-fixes`, `8807a0163aa877502c6f3300d26343132d7d5488`, `1`, `0`, `1`, `0`, no status lines, and the `B=` line. Otherwise stop and report: another sha or count means that the branch moved since this task was specified, and a status line means that the worktree holds an edit that is not this task's. Every later step uses `R`, `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Build the branch and run `test_shader_install` to watch it fail**
+
+The test installs the build directory with `cmake --install`, so build every target first, not only a test target. Give each Bash call of this step a 600000 ms timeout.
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Debug -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" > "$B/red.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_shader_install$' --timeout 120 --output-on-failure > "$B/red.ctest" 2>&1; echo ctest=$?
+grep -E 'dependency cycle|tests passed|Failed|\*\*\*' "$B/red.ctest"
+```
+
+Expected: `cfg=ok`, `build=0`, `ctest=8`, and 4 lines, in this order:
+
+```
+1/1 Test #<n>: test_shader_install ..............***Failed    <time> sec
+RuntimeError: ninja: error: dependency cycle: consumer -> consumer
+0% tests passed, 1 tests failed out of 1
+	 <n> - test_shader_install (Failed)
+```
+
+The traceback above the `RuntimeError` line names line 62 of the test, the second build of the consumer: the first build links and writes the dependency file of GNU ld, whose unescaped spaces in the path `shader consumer ä <random>` make `consumer` depend on itself. A `***Skipped` line means that the host has no device the test can use: stop and report. Any other failure: stop and report it.
+
+- [ ] **Step 3: Turn the linker dependency file off in the consumer `CMakeLists.txt`**
+
+```bash
+python3 - "$W/tests/shader_install_test.py" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path, encoding='utf-8').read()
+old = ("        (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)\n"
+       "project(InstalledConsumer LANGUAGES CXX)\n")
+new = ("        (source / 'CMakeLists.txt').write_text('''cmake_minimum_required(VERSION 3.24)\n"
+       "project(InstalledConsumer LANGUAGES CXX)\n"
+       "set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)\n")
+assert s.count(old) == 1, 'the consumer CMakeLists.txt is not the one this step was written for'
+open(path, 'w', encoding='utf-8').write(s.replace(old, new))
+print('fixed')
+EOF
+grep -c '^set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)$' "$W/tests/shader_install_test.py"
+grep -cF "prefix='shader consumer \u00e4 ', dir=api_build" "$W/tests/shader_install_test.py"
+git -C "$W" diff --numstat
+```
+
+Before: `0` (step 1) for the `set(` line. Then `fixed`. After: `1`, then `1` for the unchanged prefix line (a preservation check: it prints `1` before the edit too), and the one numstat line `1	0	tests/shader_install_test.py`. On an `AssertionError` the file is unchanged: stop and report it. The `set()` sits in the consumer `CMakeLists.txt`, after `project()`, where `Modules/Linker/GNU.cmake` has already run: the Ninja generator reads `CMAKE_LINK_DEPENDS_USE_LINKER` when it writes the link rule, and `OFF` makes it link without `-Wl,--dependency-file`. The path with spaces stays, so the test still checks quoting.
+
+- [ ] **Step 4: Run `test_shader_install` and `test_startup_failures` to watch them pass**
+
+Give the Bash call a 600000 ms timeout.
+
+```bash
+cmake --build "$B/dbg" > "$B/green.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_shader_install$' --timeout 120 -V > "$B/green.ctest" 2>&1; echo ctest=$?
+grep -E 'Installed shader helper|dependency cycle|tests passed|Failed|\*\*\*' "$B/green.ctest"
+ctest --test-dir "$B/dbg" -R '^test_startup_failures$' --timeout 120 -V > "$B/startup.ctest" 2>&1; echo startup=$?
+grep -E 'FAIL:|Startup failure|tests passed|Failed|\*\*\*' "$B/startup.ctest"
+```
+
+Before (step 2): `ctest=8` and the `dependency cycle` line. After: `build=0`, `ctest=0`, and 3 lines: `<n>: Installed shader helper: GPU results, included headers, and no-op builds passed`, `The following tests passed:` and `100% tests passed, 0 tests failed out of 1`. Then `startup=0` and 3 lines: `<n>: Startup failure returns and cleanup: 0 failures`, `The following tests passed:` and `100% tests passed, 0 tests failed out of 1`. No `dependency cycle` and no `FAIL:` line. A `test_command_context` flake cannot show here: neither regex selects it.
+
+- [ ] **Step 5: Prove that the test sees the fix reverted**
+
+The mutant puts back the copy of `tests/shader_install_test.py` at HEAD, which is the Task 14 commit with no `set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)`. Run it before the commit of step 6: after the commit, HEAD holds the fix and the mutant changes nothing. The build of step 2 is done, so the `cmake --build` of each run is incremental and each run takes seconds, far below the 280-second default of `--timeout`. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg > /dev/null && ctest --test-dir $B/dbg -R '^test_shader_install\$' --timeout 120 --output-on-failure" \
+    --expect '^RuntimeError: ninja: error: dependency cycle: consumer -> consumer$' \
+    --head tests/shader_install_test.py ) > "$B/mutate.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate.txt` is `KILLED`, and the one line that matches `--expect` is `RuntimeError: ninja: error: dependency cycle: consumer -> consumer`. The status prints only ` M tests/shader_install_test.py`, because `mutate.sh` put the fixed file back. `SURVIVED` or `WRONG REASON` means that the test does not see the linker dependency file: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 6: Commit**
+
+```bash
+cat > "$B/msg" <<'EOF'
+fix(tests): build the test_shader_install consumer without the linker dependency file (nga-col.46)
+
+CMake 4.3 with Ninja links through -Wl,--dependency-file when GNU ld
+offers it (Modules/Linker/GNU.cmake). GNU ld 2.45 writes that file
+without escaping spaces. The consumer of test_shader_install builds in
+a temporary directory named "shader consumer ä <random>", so ninja
+read the path as separate tokens, consumer came to depend on itself,
+and the second build of the test failed with "ninja: error: dependency
+cycle: consumer -> consumer".
+
+The consumer CMakeLists.txt that the test writes now sets
+CMAKE_LINK_DEPENDS_USE_LINKER to OFF. The path keeps its spaces, so
+the test still checks quoting.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" add tests/shader_install_test.py
+git -C "$W" commit -F "$B/msg"
+git -C "$W" status --porcelain
+```
+
+Expected: `[upstream-test-fixes <sha>] fix(tests): build the test_shader_install consumer without the linker dependency file (nga-col.46)`, then `1 file changed, 1 insertion(+)`, and no status lines.
+
+- [ ] **Step 7: Check the branch against the acceptance criteria**
+
+```bash
+git -C "$R" merge-base --is-ancestor petafab upstream-test-fixes; echo "based=$?"
+git -C "$R" rev-list --count petafab..upstream-test-fixes
+git -C "$R" diff-tree --no-commit-id --name-only -r upstream-test-fixes
+git -C "$R" diff --numstat upstream-test-fixes~1 upstream-test-fixes
+git -C "$R" diff upstream-test-fixes~1 upstream-test-fixes | grep -E '^[+-][^+-]'
+git -C "$R" log -1 --format=%s upstream-test-fixes
+git -C "$R" rev-parse upstream-test-fixes~1
+```
+
+Before (step 1): count `1`. After: `based=0`, `2`, `tests/shader_install_test.py` as the only path of the second commit, `1	0	tests/shader_install_test.py`, the one changed line `+set(CMAKE_LINK_DEPENDS_USE_LINKER OFF)` (the prefix `shader consumer \u00e4 ` is not in the diff, so it stays as `petafab` has it), the subject of step 6, which ends `(nga-col.46)`, and `8807a0163aa877502c6f3300d26343132d7d5488`, the Task 14 commit.
+
+- [ ] **Step 8: Record the commit in the bd notes and clean up**
+
+```bash
+{
+    echo "Fixed on branch upstream-test-fixes (second commit, on 8807a01 from Task 14), worktree .worktrees/upstream-test-fixes. Commit: $(git -C "$R" rev-parse upstream-test-fixes)."
+    echo "tests/shader_install_test.py: the consumer CMakeLists.txt sets CMAKE_LINK_DEPENDS_USE_LINKER OFF after project(). The temp prefix 'shader consumer \u00e4 ' is unchanged."
+    echo "Before (Debug build of 8807a01):"
+    grep -E 'dependency cycle|tests passed' "$B/red.ctest"
+    echo "After:"
+    grep -E 'Installed shader helper|tests passed' "$B/green.ctest"
+    grep -E 'Startup failure|tests passed' "$B/startup.ctest"
+    echo "Revert-the-fix mutant (mutate.sh --head tests/shader_install_test.py): $(head -1 "$B/mutate.txt")"
+} > "$B/note.txt"
+( cd "$R" && bd note nga-col.46 --file "$B/note.txt" ) && echo note46=ok
+( cd "$R" && bd note nga-col.43.15 --file "$B/note.txt" ) && echo note15=ok
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+```
+
+Expected: `note46=ok`, `note15=ok`, `clean`, and no status lines. `bd show nga-col.46` then shows the commit sha, the `dependency cycle` line before, the `Installed shader helper` line and `0 failures` after, and `KILLED`. The worktree and its `build-clangd` stay: Task 13 merges the branch, and the next sync replays it. No further commit.
 
 ---
 
