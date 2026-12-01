@@ -3724,8 +3724,8 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 
 ### Task 11: Recreate `presentation-pr/16` on the replayed parents
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 30a7a196764ce8dcd0c90bd781a759b50a068c8a
 
 **Deliverable:** The branch `presentation-pr/16` is a merge of the replayed `linux-wsi` and `pr/16-fixes`, plus its own commits replayed on top.
 
@@ -3735,13 +3735,20 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 - `git rerere status` prints nothing after the merge, and each file that rerere resolved passed the rerere check of the Global Constraints. The file that holds the joint `present_case` (nga-col.33) is checked against the merge message of `65cf2ad`, whether or not rerere touched it.
 - In a Debug build, `ctest -R '^test_(startup_failures|device_info)'` passes, `test_startup_failures_present_ext_swapchain_maintenance1` included. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/api_test.cpp`
-- Modify: `tests/startup_failures_test.cpp`
-- Modify: `docs/vulkan-support.md`
+**Files:**
+- Modify: `tests/startup_failures_test.cpp` (through the cherry-picks; conflicts in `4b3e984` and `f38d637`)
+- Modify: `tests/CMakeLists.txt` (through the merge of `pr/16-fixes` and the cherry-pick of `4b3e984`, no conflict)
+- Modify: `src/NoGraphicsAPI.cpp` (through the merge of `pr/16-fixes`, no conflict)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (through the merge, no conflict)
+- Modify: `tests/api_test.cpp` (through the merge, no conflict)
+- Modify: `examples/CMakeLists.txt` (through the merge, no conflict)
+- Modify: `examples/cube/cube.cpp` (through the merge, no conflict)
+- Modify: `examples/deferred_renderer/deferred_renderer.cpp` (through the merge, no conflict)
+- Modify: `examples/triangle/triangle.cpp` (through the merge, no conflict)
+- Create: `examples/device_info/CMakeLists.txt` (through the merge)
+- Create: `examples/device_info/device_info.cpp` (through the merge)
+- Create: `tests/device_info_test.cpp` (through the merge)
+- Create: `tests/device_info_format_test.cpp` (through the merge)
 
 **Interfaces:**
 - Consumes: branches `linux-wsi` (Task 4 Produces) and `pr/16-fixes` (Task 5 Produces). Tag `pre-petafab/presentation-pr/16` (Task 1 Produces).
@@ -3750,6 +3757,480 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 **Assumptions:**
 - A1: the worktree `.worktrees/presentation-pr16` holds the branch (source: `git worktree list`, 2026-11-30).
 - A2: the first merge is `36031e8 merge: pr/16-fixes into presentation-pr/16` (source: `git log --merges`, 2026-11-30).
+- A3: the old branch has `linux-wsi` `6b67f4f` as its base, merges `pr/16-fixes` `967853d` into it (`36031e8`), and then interleaves its 2 own commits with 4 merges of `linux-wsi` (`3c3dceb`, `0afcabe`, `ed72349`, `561375a`). The recreation takes the same shape in one pass: `linux-wsi` as the base, one `--no-ff` merge of `pr/16-fixes`, then the 2 own commits by `git cherry-pick` (source: `git log --graph pre-petafab/presentation-pr/16 --not main`, 2026-12-01).
+- A4: on `linux-wsi` `bfdbad3` and `pr/16-fixes` `30a7a19`, the merge has no conflict. The cherry-pick of `4b3e984` stops on 2 conflict blocks in `tests/startup_failures_test.cpp`: the globals after `instance_layers`, and the end of `present_case`. The cherry-pick of `f38d637` stops on 2 conflict blocks in the same file: the condition and the loop body of `petafab`'s `test_vkEnumerateDeviceExtensionProperties`. `tests/CMakeLists.txt` merges with no conflict (source: trial in a detached scratch worktree with rerere off, 2026-12-01).
+- A5: after the resolutions of steps 5 and 9, a Debug build selects 6 tests with `ctest -R '^test_(startup_failures|device_info)'`, and only `test_startup_failures` fails, on the 2 inherited checks of nga-col.45. Both present cases print 3 surfaces with 0 failures on this host. `present_case` equals that of `561375a`, and its last 4 lines equal those of `65cf2ad` (source: Debug build of the trial, 2026-12-01).
+- A6: `create_device` on `pr/16-fixes` sets `DeviceCaps::swapchain_maintenance1` from `state->swapchain_maintenance` (Task 5 deviation, `32e4633`). On this host the EXT-only mode enables `VK_EXT_swapchain_maintenance1`, so the cap is true. With the cap set from `selected.khr_swapchain_maintenance1` instead, `test_startup_failures --present-ext-swapchain-maintenance1` prints `FAIL: caps report swapchain_maintenance1 on a presentation device` (source: `mutate.sh` on the trial, `KILLED`, 2026-12-01).
+
+- [ ] **Step 1: Check the refs and the worktree, measure the RED values and make the scratch directory**
+
+```bash
+R=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$R/.worktrees/presentation-pr16
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse presentation-pr/16 pre-petafab/presentation-pr/16 linux-wsi pr/16-fixes petafab
+git -C "$W" rev-list --reverse --no-merges pre-petafab/presentation-pr/16 --not pre-petafab/linux-wsi pre-petafab/pr/16-fixes
+for r in linux-wsi pr/16-fixes pre-petafab/linux-wsi pre-petafab/pr/16-fixes; do git -C "$W" merge-base --is-ancestor "$r" presentation-pr/16; echo "$r=$?"; done
+git -C "$W" rerere status
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: no status lines, `presentation-pr/16`, then the shas `561375aed6e88b54eb96aa05cb12958823bc6bbd` twice, `bfdbad3d86f4e933e35f69b678be61caebb11c5b`, `30a7a196764ce8dcd0c90bd781a759b50a068c8a` and `0e1ef38dc43bfed5015d9828d85096121b128630`. Then the 2 own commits, `4b3e9841d1640fad5ec6e19e9f0ebbe16143c245` and `f38d63718e723ea693d3f45749db34dcc13033d0`. Then `linux-wsi=1`, `pr/16-fixes=1`, `pre-petafab/linux-wsi=1`, `pre-petafab/pr/16-fixes=1`, nothing from `rerere status`, and the `B=` line. `linux-wsi=1` and `pr/16-fixes=1` are the RED values of the first acceptance criterion. The old branch holds neither old tag either: it never merged `linux-wsi`'s last two commits nor `pr/16-fixes`' last one. A `linux-wsi` or `pr/16-fixes` sha other than the one above means that a review changed the parent after this task was specified: stop and report, so that the task is specified again. Any other difference: stop and report. Every later step uses `R`, `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Put the branch on the replayed `linux-wsi`**
+
+The old tip stays reachable through the tag `pre-petafab/presentation-pr/16`.
+
+```bash
+git -C "$W" switch -C presentation-pr/16 linux-wsi
+git -C "$W" rev-parse HEAD
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" status --porcelain
+```
+
+Before (step 1): `HEAD` is `561375a...`. After: `Reset branch 'presentation-pr/16'`, then `bfdbad3d86f4e933e35f69b678be61caebb11c5b`, `presentation-pr/16`, and no status lines.
+
+- [ ] **Step 3: Merge the replayed `pr/16-fixes`**
+
+```bash
+cat > "$B/msg-merge" <<'EOF'
+merge: pr/16-fixes into presentation-pr/16 (nga-col.43.11)
+
+Recreates presentation-pr/16 on the replayed parents, on petafab. As
+before (36031e8), linux-wsi is the base and pr/16-fixes merges into it.
+git merges the three files that both change, src/NoGraphicsAPI.cpp,
+include/NoGraphicsAPI/NoGraphicsAPI.hpp and tests/CMakeLists.txt, with
+no conflict. The own commits 4b3e984 and f38d637 replay on top. The old
+tip is the tag pre-petafab/presentation-pr/16 (561375a).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" merge --no-ff -F "$B/msg-merge" pr/16-fixes; echo "merge=$?"
+git -C "$W" rerere status
+git -C "$W" status --porcelain
+git -C "$W" rev-parse HEAD^1 HEAD^2
+```
+
+Expected: `Auto-merging include/NoGraphicsAPI/NoGraphicsAPI.hpp`, `Auto-merging src/NoGraphicsAPI.cpp`, `Auto-merging tests/CMakeLists.txt`, `Merge made by the 'ort' strategy.`, and the stat line ` 12 files changed, 303 insertions(+), 5 deletions(-)`. Then `merge=0`, nothing from `rerere status` (no file conflicted, so rerere resolved none), no status lines, and the two parents `bfdbad3d86f4e933e35f69b678be61caebb11c5b` and `30a7a196764ce8dcd0c90bd781a759b50a068c8a`. A conflict: run `git -C "$W" merge --abort`, then stop and report.
+
+- [ ] **Step 4: Start the cherry-pick of `4b3e984`**
+
+```bash
+git -C "$W" cherry-pick 4b3e984; echo "pick=$?"
+git -C "$W" status --porcelain
+```
+
+Expected: `Auto-merging tests/CMakeLists.txt`, `Auto-merging tests/startup_failures_test.cpp`, `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp` and `error: could not apply 4b3e984... test(wsi): present on a driver that exposes only the EXT swapchain_maintenance1`, then `pick=1`. This clone has `rerere.enabled`, so git also prints `Recorded preimage for 'tests/startup_failures_test.cpp'`, or `Resolved 'tests/startup_failures_test.cpp' using previous resolution.` Either is fine: step 6 checks the result. The status prints exactly these 2 lines:
+
+```
+M  tests/CMakeLists.txt
+UU tests/startup_failures_test.cpp
+```
+
+If another file is conflicted, run `git -C "$W" cherry-pick --abort`, then stop and report: a parent moved since this step was written. The branch then holds the merge of step 3 and the old tip keeps its tag.
+
+- [ ] **Step 5: Resolve `tests/startup_failures_test.cpp` in commit `4b3e984`**
+
+The file holds 2 conflict blocks, both joints that the old merges resolved. Block 1, after `instance_layers`: `linux-wsi` adds `instance_extension_names` and `instance_extension_count` (nga-col.11) and has no `instance_debug_utils`. The topic side carries `instance_debug_utils` as context and adds `hide_khr_swapchain_maintenance1` and `hidden_extensions`. The resolution keeps the topic's 2 globals, then `linux-wsi`'s 2, and drops `instance_debug_utils`, as `0afcabe` and `ed72349` did. Block 2, the end of `present_case`: `present_frames` on `linux-wsi` prints one line for each surface, and the case returns `failures ? 1 : 0`. The topic side adds the `hidden_extensions` check before the old summary `printf` and `return failures ? 1 : result;`. The resolution keeps the check after the skip and `linux-wsi`'s return, as `561375a` did.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+grep -c 'instance_debug_utils' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 6')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n>>>>>>> 4b3e984 ') == 2, 'expected exactly two conflict blocks'
+globals_ours = 'char instance_extension_names[16][VK_MAX_EXTENSION_NAME_SIZE]{};\nuint32 instance_extension_count = 0;\n'
+debug_utils = 'bool instance_debug_utils = false;\n'
+globals_theirs = debug_utils + 'bool hide_khr_swapchain_maintenance1 = false;\nuint32 hidden_extensions = 0;\n'
+hidden_check = '    if (hide_khr_swapchain_maintenance1) check(hidden_extensions != 0, "the KHR swapchain_maintenance1 name is hidden from the device");\n'
+end_ours = '    return failures ? 1 : 0;\n'
+end_theirs = hidden_check + '    printf("Linux presentation, %s surface: %u failures\\n", surface, failures);\n    return failures ? 1 : result;\n'
+out = []
+pos = 0
+for block in (1, 2):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 4b3e984 ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    out.append(s[pos:start])
+    if block == 1:
+        assert s[:start].endswith('uint32 instance_layers = 0;\n'), 'block 1: the line before the block is not instance_layers'
+        assert ours == globals_ours, 'block 1: the linux-wsi side is not the one this step was written for'
+        assert theirs == globals_theirs, 'block 1: the topic side is not the one this step was written for'
+        out.append(globals_theirs[len(debug_utils):] + globals_ours)
+    else:
+        assert s[:start].endswith('        return 77;\n    }\n'), 'block 2: the block does not follow the skip of present_case'
+        assert s[end_line:].startswith('}\n'), 'block 2: the line after the block is not the end of present_case'
+        assert ours == end_ours, 'block 2: the linux-wsi side is not the one this step was written for'
+        assert theirs == end_theirs, 'block 2: the topic side is not the one this step was written for'
+        out.append(hidden_check + end_ours)
+    pos = end_line
+out.append(s[pos:])
+open(path, 'w').write(''.join(out))
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+grep -c 'instance_debug_utils' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `6` and `1`. Then `resolved`. After: `0` and `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" cherry-pick --abort`, then stop and report it. When rerere replayed a resolution, the first two counts are `0` and `0`, the script prints `no conflict markers`, and step 6 checks that resolution.
+
+- [ ] **Step 6: Check the resolution against the old commit and the old joints**
+
+```bash
+git -C "$W" add tests/startup_failures_test.cpp
+git -C "$W" status --porcelain
+diff <(git -C "$W" show --format= 4b3e984 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+pc() { awk '/^int present_case\(\) noexcept/{f=1} f{print} f&&/^}$/{exit}'; }
+diff <(git -C "$W" show pre-petafab/presentation-pr/16:tests/startup_failures_test.cpp | pc) <(pc < "$W/tests/startup_failures_test.cpp") && echo "present_case as in 561375a"
+diff <(git -C "$W" show 65cf2ad:tests/startup_failures_test.cpp | pc | tail -4) <(pc < "$W/tests/startup_failures_test.cpp" | tail -4) && echo "present_case end as in 65cf2ad"
+pc < "$W/tests/startup_failures_test.cpp" | tail -4
+```
+
+Before the `git add`, the index holds the file as unmerged, and the first comparison prints the lines of the file and no `same`. After: the status prints `M  tests/CMakeLists.txt` and `M  tests/startup_failures_test.cpp`. Then `same`: the added and removed lines of the replayed commit equal those of `4b3e984` in both files, because `instance_debug_utils`, the summary `printf` and the old return were context of `4b3e984`. Then `present_case as in 561375a`, `present_case end as in 65cf2ad`, and these 4 lines:
+
+```
+    }
+    if (hide_khr_swapchain_maintenance1) check(hidden_extensions != 0, "the KHR swapchain_maintenance1 name is hidden from the device");
+    return failures ? 1 : 0;
+}
+```
+
+That is the joint of nga-col.33: the merge message of `65cf2ad` keeps "the pr/16 check and the device-lost return", and this branch carries no `device-lost`, so its return is `linux-wsi`'s `return failures ? 1 : 0;`, the same line. If any of the three `echo` lines does not print, do not commit: run `git -C "$W" cherry-pick --abort`, then stop and report the output.
+
+- [ ] **Step 7: Commit the resolved commit**
+
+```bash
+cat > "$B/msg1" <<'EOF'
+test(wsi): present on a driver that exposes only the EXT swapchain_maintenance1
+
+No test reached the VK_EXT_swapchain_maintenance_1 path, so the caps
+field read false there without a failure (torus-fqx.5.8). The new mode
+--present-ext-swapchain-maintenance1 hides the KHR name from
+vkEnumerateDeviceExtensionProperties through the include seam of
+test_startup_failures and runs the present case. The present case now
+also checks caps.swapchain_maintenance1, and the new mode checks that
+the hide took effect.
+
+Before the fix on pr/16-fixes (db46f92) this mode failed with "caps
+report swapchain_maintenance1 on a presentation device". After it, the
+mode passes.
+
+Replayed onto petafab (nga-col.43.11). Resolved
+tests/startup_failures_test.cpp in two places, as the old merges
+0afcabe, ed72349 and 561375a did. linux-wsi has no instance_debug_utils
+and adds instance_extension_names and instance_extension_count; the
+resolution keeps the two globals of this commit before them. At the end
+of present_case, present_frames on linux-wsi prints one line for each
+surface and the case returns failures ? 1 : 0; the resolution keeps the
+hidden_extensions check after the skip and drops the old summary
+printf. The test_vkEnumerateDeviceExtensionProperties of this commit
+duplicates petafab's wrapper, as it duplicated main's; f38d637 merges
+the two.
+
+Refs: torus-fqx.5.8
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+EOF
+GIT_AUTHOR_NAME=hohounk GIT_AUTHOR_EMAIL=4471281+hohounk@users.noreply.github.com GIT_AUTHOR_DATE='1792174484 +0300' git -C "$W" commit -F "$B/msg1"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse -q --verify CHERRY_PICK_HEAD; echo "picking=$?"
+git -C "$W" rerere status
+git -C "$W" log -1 --format='%an <%ae> %ad' --date=raw 4b3e984
+git -C "$W" log -1 --format='%an <%ae> %ad' --date=raw HEAD
+diff <(git -C "$W" log -1 --format=%B 4b3e984) <(git -C "$W" log -1 --format=%B HEAD) | grep -c '^<'
+```
+
+The message is the original message of `4b3e984` with one paragraph added before its `Refs:` and `Co-Authored-By:` lines. Expected: the commit prints `[presentation-pr/16 <sha>] test(wsi): present on a driver that exposes only the EXT swapchain_maintenance1` (git may add a ` Date:` line, because the author date is the original one). Then no status lines, `picking=1` (the commit ended the cherry-pick), nothing from `rerere status`, two equal lines `hohounk <4471281+hohounk@users.noreply.github.com> 1792174484 +0300`, and `0`: no line of the original message is missing. Before the commit, `picking=0`.
+
+- [ ] **Step 8: Start the cherry-pick of `f38d637`**
+
+```bash
+git -C "$W" cherry-pick f38d637; echo "pick=$?"
+git -C "$W" status --porcelain
+```
+
+Expected: `Auto-merging tests/startup_failures_test.cpp`, `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp` and `error: could not apply f38d637... fix(tests): merge the EXT-only extension filter into the upstream wrapper`, then `pick=1`, and git may print a rerere line as in step 4. The status prints only `UU tests/startup_failures_test.cpp`. A conflict in another file: run `git -C "$W" cherry-pick --abort`, then stop and report.
+
+- [ ] **Step 9: Resolve `tests/startup_failures_test.cpp` in commit `f38d637`**
+
+`f38d637` merged the EXT-only filter into the wrapper of `main`. `petafab`'s wrapper also hides `VK_EXT_descriptor_heap` for `force_descriptor_buffer` and `descriptor_layout_limit`, and it skips each hidden name with `continue`. Block 1 is the condition of the filter, block 2 the loop body. The resolution keeps `petafab`'s condition with `|| hide_khr_swapchain_maintenance1` added, keeps `petafab`'s two `continue` lines, and adds the `swapchain_maintenance1` filter in their form: it counts `hidden_extensions` and continues. The rest of `f38d637`, the removal of the second wrapper and of its `#define`, applies with no conflict.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 10')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n>>>>>>> f38d637 ') == 2, 'expected exactly two conflict blocks'
+cond_ours = '    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit) && values && result == VK_SUCCESS)\n'
+cond_theirs = '    if (values && result == VK_SUCCESS && (hide_address_commands || hide_khr_swapchain_maintenance1))\n'
+cond = '    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit || hide_khr_swapchain_maintenance1) && values && result == VK_SUCCESS)\n'
+keep = '            values[written++] = values[index];\n'
+loop_ours = ('            if (hide_address_commands && !strcmp(values[index].extensionName, VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME)) continue;\n'
+             '            if ((force_descriptor_buffer || descriptor_layout_limit) && !strcmp(values[index].extensionName, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME)) continue;\n'
+             + keep)
+loop_theirs = ('            const bool drop_address = hide_address_commands &&\n'
+               '                !strcmp(values[index].extensionName, VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME);\n'
+               '            const bool drop_maintenance = hide_khr_swapchain_maintenance1 &&\n'
+               '                !strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);\n'
+               '            if (drop_maintenance) ++hidden_extensions;\n'
+               '            if (!drop_address && !drop_maintenance) values[written++] = values[index];\n')
+hide = ('            if (hide_khr_swapchain_maintenance1 && !strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))\n'
+        '            {\n'
+        '                ++hidden_extensions;\n'
+        '                continue;\n'
+        '            }\n')
+out = []
+pos = 0
+for block in (1, 2):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> f38d637 ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    out.append(s[pos:start])
+    if block == 1:
+        assert s[:start].endswith('    const VkResult result = vkEnumerateDeviceExtensionProperties(physical, layer, count, values);\n'), 'block 1: the block does not follow the driver call of the wrapper'
+        assert ours == cond_ours, 'block 1: the petafab side is not the one this step was written for'
+        assert theirs == cond_theirs, 'block 1: the topic side is not the one this step was written for'
+        out.append(cond)
+    else:
+        assert ours == loop_ours, 'block 2: the petafab side is not the one this step was written for'
+        assert theirs == loop_theirs, 'block 2: the topic side is not the one this step was written for'
+        out.append(loop_ours[:-len(keep)] + hide + keep)
+    pos = end_line
+out.append(s[pos:])
+open(path, 'w').write(''.join(out))
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `6`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" cherry-pick --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 10 checks it.
+
+- [ ] **Step 10: Check the resolution against the old commit**
+
+```bash
+git -C "$W" show HEAD:tests/startup_failures_test.cpp | grep -c 'VkResult VKAPI_CALL test_vkEnumerateDeviceExtensionProperties('
+grep -c 'VkResult VKAPI_CALL test_vkEnumerateDeviceExtensionProperties(' "$W/tests/startup_failures_test.cpp"
+git -C "$W" show HEAD:tests/startup_failures_test.cpp | grep -c '^#define vkEnumerateDeviceExtensionProperties '
+grep -c '^#define vkEnumerateDeviceExtensionProperties ' "$W/tests/startup_failures_test.cpp"
+git -C "$W" add tests/startup_failures_test.cpp
+git -C "$W" status --porcelain
+git -C "$W" diff --cached HEAD | grep -E '^\+' | grep -vE '^\+\+\+ ' | awk 'length > 161' | wc -l
+diff --old-line-format='< %L' --new-line-format='> %L' --unchanged-line-format='' \
+     <(git -C "$W" show --format= f38d637 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') > "$B/pair2.diff"; echo "pair2=$?"
+diff "$B/pair2.diff" - <<'EOF' && echo "pair2 as expected"
+< -    if (hide_address_commands && values && result == VK_SUCCESS)
+< +    if (values && result == VK_SUCCESS && (hide_address_commands || hide_khr_swapchain_maintenance1))
+< -            if (strcmp(values[index].extensionName, VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME)) values[written++] = values[index];
+< +        {
+< +            const bool drop_address = hide_address_commands &&
+< +                !strcmp(values[index].extensionName, VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME);
+< +            const bool drop_maintenance = hide_khr_swapchain_maintenance1 &&
+< +                !strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME);
+< +            if (drop_maintenance) ++hidden_extensions;
+< +            if (!drop_address && !drop_maintenance) values[written++] = values[index];
+< +        }
+> -    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit) && values && result == VK_SUCCESS)
+> +    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit || hide_khr_swapchain_maintenance1) && values && result == VK_SUCCESS)
+> +            if (hide_khr_swapchain_maintenance1 && !strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+> +            {
+> +                ++hidden_extensions;
+> +                continue;
+> +            }
+EOF
+```
+
+Before (the commit of step 7, which duplicates the wrapper as `4b3e984` did): `2` definitions and `2` defines. After: `1` and `1`, because the removal hunks of `f38d637` applied. The status prints only `M  tests/startup_failures_test.cpp`. The line-length count is `0`: no added line is longer than 160 columns (the `+` adds one). Then `pair2=1` and `pair2 as expected`. The `<` lines are `f38d637`'s changes to `main`'s wrapper, the `>` lines the changes of the replay to `petafab`'s wrapper. The removed second wrapper and its `#define` are equal on both sides and print nothing. If `pair2 as expected` does not print, do not commit: run `git -C "$W" cherry-pick --abort`, then stop and report `$B/pair2.diff`.
+
+- [ ] **Step 11: Commit the resolved commit**
+
+```bash
+cat > "$B/msg2" <<'EOF'
+fix(tests): merge the EXT-only extension filter into the upstream wrapper
+
+Commit 4b3e984 added a second test_vkEnumerateDeviceExtensionProperties next
+to the wrapper that main already has. The topic did not compile on its own,
+and the combined form lived only in the integration merge 07deabb. An upstream
+sync replays the topics and drops that resolution. The topic now holds the
+combined wrapper, with the address-command filter and the swapchain_maintenance1
+filter in one loop, and the duplicate define before the source include is gone.
+
+Replayed onto petafab (nga-col.43.11). Resolved
+tests/startup_failures_test.cpp: petafab's wrapper also hides
+VK_EXT_descriptor_heap for force_descriptor_buffer and
+descriptor_layout_limit, and it skips each hidden name with continue.
+The resolution keeps petafab's condition and loop, adds
+hide_khr_swapchain_maintenance1 to the condition, and adds the
+swapchain_maintenance1 filter in petafab's form: it counts
+hidden_extensions and continues.
+
+Bead: nga-col.10
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Ss8amKb2E26gYzGaLT4mQb
+EOF
+GIT_AUTHOR_NAME=hohounk GIT_AUTHOR_EMAIL=4471281+hohounk@users.noreply.github.com GIT_AUTHOR_DATE='1793004711 +0200' git -C "$W" commit -F "$B/msg2"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse -q --verify CHERRY_PICK_HEAD; echo "picking=$?"
+git -C "$W" rerere status
+git -C "$W" log -1 --format='%an <%ae> %ad' --date=raw f38d637
+git -C "$W" log -1 --format='%an <%ae> %ad' --date=raw HEAD
+diff <(git -C "$W" log -1 --format=%B f38d637) <(git -C "$W" log -1 --format=%B HEAD) | grep -c '^<'
+```
+
+The message is the original message of `f38d637` with one paragraph added before its `Bead:` line and trailers. Expected: `[presentation-pr/16 <sha>] fix(tests): merge the EXT-only extension filter into the upstream wrapper` (maybe with a ` Date:` line), no status lines, `picking=1`, nothing from `rerere status`, two equal lines `hohounk <4471281+hohounk@users.noreply.github.com> 1793004711 +0200`, and `0`.
+
+- [ ] **Step 12: Check the first two acceptance criteria and the shape of the branch**
+
+```bash
+for r in linux-wsi pr/16-fixes pre-petafab/linux-wsi pre-petafab/pr/16-fixes; do git -C "$W" merge-base --is-ancestor "$r" presentation-pr/16; echo "$r=$?"; done
+git -C "$W" merge-base --is-ancestor petafab presentation-pr/16; echo "petafab=$?"
+git -C "$W" log --first-parent --format='%an | %s' linux-wsi..presentation-pr/16
+git -C "$W" rev-list --count petafab..presentation-pr/16
+git -C "$W" grep -c hide_khr_swapchain_maintenance1 petafab -- tests; echo "petafab_hide=$?"
+git -C "$W" diff --numstat linux-wsi presentation-pr/16
+git -C "$W" diff --name-only pr/16-fixes presentation-pr/16 | wc -l
+```
+
+Before (step 1): all four `=1`. After: `linux-wsi=0`, `pr/16-fixes=0`, `pre-petafab/linux-wsi=1`, `pre-petafab/pr/16-fixes=1`, and `petafab=0`. The first-parent log prints 3 lines, newest first: `hohounk | fix(tests): merge the EXT-only extension filter into the upstream wrapper`, `hohounk | test(wsi): present on a driver that exposes only the EXT swapchain_maintenance1` and `hohounk | merge: pr/16-fixes into presentation-pr/16 (nga-col.43.11)`. The count is `21`: 12 commits of `linux-wsi`, 6 of `pr/16-fixes`, the merge and the 2 own commits. The `petafab` grep prints nothing and `petafab_hide=1`: `petafab` does not cover the EXT-only case, so neither own commit is dropped. The `numstat` prints these 13 lines, the 12 files of the merge and the 2 own commits on top:
+
+```
+1	0	examples/CMakeLists.txt
+1	1	examples/cube/cube.cpp
+1	1	examples/deferred_renderer/deferred_renderer.cpp
+3	0	examples/device_info/CMakeLists.txt
+103	0	examples/device_info/device_info.cpp
+1	1	examples/triangle/triangle.cpp
+30	0	include/NoGraphicsAPI/NoGraphicsAPI.hpp
+67	0	src/NoGraphicsAPI.cpp
+14	1	tests/CMakeLists.txt
+12	2	tests/api_test.cpp
+44	0	tests/device_info_format_test.cpp
+29	0	tests/device_info_test.cpp
+15	1	tests/startup_failures_test.cpp
+```
+
+The last command prints `7`: the 7 files that `linux-wsi` changes against `petafab`. The own commits touch 2 of them and no other file. Any other value: stop and report it.
+
+- [ ] **Step 13: Run the tests of the fourth acceptance criterion in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+ctest --test-dir "$B/dbg" -N -R '^test_(startup_failures|device_info)' | grep -E 'Total Tests'
+cmake --build "$B/dbg" --target test_startup_failures test_device_info test_device_info_format > "$B/dbg.build" 2>&1; echo build=$?
+grep -E ': warning: |: error: ' "$B/dbg.build"
+timeout -k 5 500 ctest --test-dir "$B/dbg" -R '^test_(startup_failures|device_info)' --timeout 120 -V > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'Test +#[0-9]+: |tests passed' "$B/dbg.ctest"
+grep -E '^[0-9]+: FAIL: ' "$B/dbg.ctest" | grep -cvE '^[0-9]+: FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \['
+grep -cE '^[0-9]+: FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' "$B/dbg.ctest"
+grep -cE '^[0-9]+: SKIP: ' "$B/dbg.ctest"
+grep -E '^[0-9]+: Linux presentation' "$B/dbg.ctest"
+```
+
+Before: on `petafab` the same `ctest -N -R` selects 1 test, `test_startup_failures`. After: `cfg=ok`, `Total Tests: 6`, `build=0`, and exactly one warning line, `<W>/src/NoGraphicsAPI.cpp:<line>:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]`, on `petafab`'s transfer-queue mask, which the `clang-warnings` topic fixes. Then `ctest=8`, and 6 test lines, each with its `<i>/6 Test #<n>:` prefix: `test_device_info` and `test_device_info_format` `Passed`, `test_startup_failures` `***Failed`, then `test_startup_failures_present`, `test_startup_failures_present_ext_swapchain_maintenance1` and `test_startup_failures_validation_forwarding` `Passed`, then `The following tests passed:` and `83% tests passed, 1 tests failed out of 6`. The count of other `FAIL:` lines is `0`, the count of the 2 inherited ones is `2`, and the count of `SKIP:` lines is `0`. By the Global Constraint "Inherited failure" (bug nga-col.45), this is a pass. The last grep prints one line per surface that presents, for each of the two present cases, each ending `: 0 failures`. Measured 2026-12-01 on the trial: `headless`, `Wayland` and `X11` for each case, 6 lines. A third `FAIL:` line, a `SKIP:` line, or a `***Skipped` or `***Failed` line for any other test: stop and report it. A skip exits 77 and is not a pass.
+
+- [ ] **Step 14: Prove that the EXT-only case reads the new caps field**
+
+`pr/16-fixes` now sets `DeviceCaps::swapchain_maintenance1` from `state->swapchain_maintenance` (Task 5, `32e4633`). The mutant puts back the KHR flag alone, the state before the fix of `967853d`. The EXT-only case then sees a device that enabled `VK_EXT_swapchain_maintenance1` but reports the cap false. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures > /dev/null && $B/dbg/tests/test_startup_failures --present-ext-swapchain-maintenance1" \
+    --expect '^FAIL: caps report swapchain_maintenance1 on a presentation device \[' \
+    --edit src/NoGraphicsAPI.cpp '        .swapchain_maintenance1 = state->swapchain_maintenance,' \
+    '        .swapchain_maintenance1 = selected.khr_swapchain_maintenance1,' ) > "$B/mutate1.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate1.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate1.txt` is `KILLED`, the lines that match `--expect` are `FAIL: caps report swapchain_maintenance1 on a presentation device []`, once for each surface that presents (3 on the trial), and the status prints nothing, because `mutate.sh` put the file back. `SURVIVED` or `WRONG REASON` means that the case does not see the field: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 15: Prove that the resolved filter of step 9 hides the KHR name**
+
+The mutant takes `petafab`'s side of block 1 of step 9: the condition without `hide_khr_swapchain_maintenance1`. The loop then never runs in the EXT-only mode, and the hide check fails. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures > /dev/null && $B/dbg/tests/test_startup_failures --present-ext-swapchain-maintenance1" \
+    --expect '^FAIL: the KHR swapchain_maintenance1 name is hidden from the device \[' \
+    --edit tests/startup_failures_test.cpp \
+    '    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit || hide_khr_swapchain_maintenance1) && values && result == VK_SUCCESS)' \
+    '    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit) && values && result == VK_SUCCESS)' ) > "$B/mutate2.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate2.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate2.txt` is `KILLED`, the one line that matches `--expect` is `FAIL: the KHR swapchain_maintenance1 name is hidden from the device []`, and no status lines. `SURVIVED` or `WRONG REASON`: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember. The mutant runs built the last binary in `$B/dbg`, so no later step uses that build.
+
+- [ ] **Step 16: Refresh the compile database of the worktree**
+
+`CLAUDE.md`, "clangd": the switch of step 2 changed `tests/CMakeLists.txt` and the source list, so the configure runs again.
+
+```bash
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+( cd "$W" && cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json ); echo "clangd=$?"
+grep -c '"file": ".*/tests/barrier_batch_test.cpp"' "$W/build-clangd/compile_commands.json"
+git -C "$W" status --porcelain
+```
+
+Before: the database of the old branch names no `tests/barrier_batch_test.cpp`, a test of `petafab`, and the `grep -c` prints `0`. After: `clangd=0`, `1`, and no status lines, because `.gitignore` ignores `/build*/` and `/compile_commands.json`.
+
+- [ ] **Step 17: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 11: presentation-pr/16 recreated on petafab $(git -C "$W" rev-parse --short petafab). New tip: $(git -C "$W" rev-parse presentation-pr/16). Old tip: pre-petafab/presentation-pr/16 $(git -C "$W" rev-parse --short pre-petafab/presentation-pr/16)."
+    echo "Shape: linux-wsi $(git -C "$W" rev-parse --short linux-wsi) as the base, as the old branch had linux-wsi 6b67f4f; one --no-ff merge of pr/16-fixes $(git -C "$W" rev-parse --short pr/16-fixes), with no conflict and no rerere resolution; then the own commits 4b3e984 and f38d637 by cherry-pick, each with its original author and author date. The 4 old merges of linux-wsi (3c3dceb, 0afcabe, ed72349, 561375a) are not repeated: the base already holds the whole replayed linux-wsi."
+    echo "Replayed: 4b3e984, its added and removed lines unchanged. Conflicts in tests/startup_failures_test.cpp at the globals (linux-wsi has no instance_debug_utils and adds instance_extension_names/count; both blocks kept, as 0afcabe and ed72349 did) and at the end of present_case (the hidden_extensions check after the skip, linux-wsi's return failures ? 1 : 0, as 561375a did)."
+    echo "Replayed, adapted: f38d637. petafab's wrapper also hides VK_EXT_descriptor_heap and skips with continue; the resolution keeps petafab's loop and adds the swapchain_maintenance1 filter in that form. Pair diff below."
+    echo "Dropped: none. petafab has no EXT-only test: git grep hide_khr_swapchain_maintenance1 petafab -- tests prints nothing."
+    echo "Joint present_case (nga-col.33): present_case equals that of 561375a, and its last 4 lines equal those of 65cf2ad, whose message keeps the pr/16 check and the device-lost return; this branch has no device-lost, and its return is the same line."
+    echo "Added and removed lines, f38d637 against its replay:"
+    cat "$B/pair2.diff"
+    echo "Debug ctest -R '^test_(startup_failures|device_info)' (the 2 FAIL lines are the inherited checks of nga-col.45):"
+    grep -E 'Test +#[0-9]+: |^[0-9]+: FAIL: |^[0-9]+: Linux presentation|tests passed' "$B/dbg.ctest"
+    echo "Mutant, caps field from selected.khr_swapchain_maintenance1 (pr/16-fixes 32e4633 reverted): $(head -1 "$B/mutate1.txt")"
+    echo "Mutant, petafab's filter condition without hide_khr_swapchain_maintenance1: $(head -1 "$B/mutate2.txt")"
+    echo "GAP, for a bead under nga-col (design issue; Global Constraint 'Fix the replay, add no feature'; not fixed here): present_frames checks get_device_caps(device).swapchain_maintenance1 on every presentation device (4b3e984). Since petafab 2075d4a, a device without VK_KHR_ or VK_EXT_swapchain_maintenance1 presents through core and the cap reads false (pr/16-fixes 32e4633), so --present and --present-ext-swapchain-maintenance1 fail on such a driver where they should pass. Not reproduced here: every GPU that presents on this host enables swapchain maintenance."
+} > "$B/note.txt"
+( cd "$R" && bd note nga-col.43.11 --file "$B/note.txt" ); echo "note=$?"
+```
+
+Expected: `note=0`. `bd show nga-col.43.11` then shows the note with the pair diff, the 6 test lines, `83% tests passed`, two `KILLED` and the GAP line. Name the GAP line in the final report of the task, so that the orchestrator files the bead. No commit: the merge and the cherry-picks wrote the commits.
+
+- [ ] **Step 18: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rerere status
+```
+
+Expected: `clean`, no status lines, `presentation-pr/16`, and nothing from `rerere status`. The worktree `.worktrees/presentation-pr16` stays on the branch. `.worktrees/queue-presentation-pr16` is not touched.
 
 ---
 
