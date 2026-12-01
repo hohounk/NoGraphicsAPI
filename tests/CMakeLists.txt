@@ -1,3 +1,5 @@
+include(${PROJECT_SOURCE_DIR}/cmake/NoGraphicsAPI_slang_flags.cmake)
+
 find_package(Threads REQUIRED)
 
 if(TARGET NoGraphicsAPI_linux_window)
