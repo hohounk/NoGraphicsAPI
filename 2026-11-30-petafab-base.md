@@ -350,8 +350,8 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 
 ### Task 6: Replay `debug-utils` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `debug-utils` holds its commits on top of `petafab`, with its conflicts in `docs/vulkan-support.md` and `src/NoGraphicsAPI.cpp` resolved, and object names and command labels still on in builds with `NDEBUG`.
 
@@ -359,12 +359,13 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 - `git merge-base --is-ancestor petafab debug-utils` exits 0. The range-diff against `pre-petafab/debug-utils` is in the bd task notes.
 - `ctest -R '^test_debug_utils$'` passes in a Debug build and in a Release build of the topic.
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp`
-- Modify: `docs/vulkan-support.md`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/debug_utils_test.cpp`
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (through the rebase; conflict in `8c1d2b2`)
+- Modify: `src/NoGraphicsAPIMetal.mm` (through the rebase; applies unchanged, not compiled)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (through the rebase)
+- Modify: `docs/vulkan-support.md` (through the rebase; conflict in `118529e`)
+- Modify: `tests/CMakeLists.txt` (through the rebase)
+- Modify: `tests/debug_utils_test.cpp` (through the rebase; new against `petafab`, unchanged against the topic)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/debug-utils` (source: Task 1 Produces).
@@ -373,6 +374,282 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 **Assumptions:**
 - A1: the worktree `.worktrees/debug-utils` holds `debug-utils` (source: `git worktree list`, 2026-11-30).
 - A2: on `petafab`, the instance-layer code near `max_instance_layers` is still inside `#if !defined(NDEBUG)` (source: `git show upstream/petafab:src/NoGraphicsAPI.cpp`, 2026-11-30). The topic moves debug utils out of that guard.
+
+- [ ] **Step 1: Check the worktree and make the scratch directory**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/debug-utils
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse debug-utils pre-petafab/debug-utils
+git -C "$W" rev-list --count main..debug-utils
+git -C "$W" merge-base --is-ancestor petafab debug-utils; echo "based=$?"
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: no status lines, `debug-utils`, two equal shas `118529e56e698fa77722873421661d43cc6101ee`, `4`, `based=1`, and the `B=` line. Otherwise stop and report. `based=1` is the RED value of the first acceptance criterion. Every later step uses `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Start the rebase**
+
+```bash
+GIT_EDITOR=true git -C "$W" rebase --onto petafab main debug-utils
+git -C "$W" status --porcelain
+```
+
+Expected: the rebase stops at `Rebasing (1/4)` with `CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp` and `error: could not apply 8c1d2b2... feat(vulkan): name heaps, textures, views and pipelines through VK_EXT_debug_utils (nga-col.6)`. This clone has `rerere.enabled`, so git also prints `Recorded preimage for 'src/NoGraphicsAPI.cpp'`, or `Resolved 'src/NoGraphicsAPI.cpp' using previous resolution.` Either is fine: step 4 checks the result. The status prints exactly these 5 lines:
+
+```
+M  include/NoGraphicsAPI/NoGraphicsAPI.hpp
+UU src/NoGraphicsAPI.cpp
+M  src/NoGraphicsAPIMetal.mm
+M  tests/CMakeLists.txt
+A  tests/debug_utils_test.cpp
+```
+
+If another file is conflicted, run `git -C "$W" rebase --abort`, then stop and report: `petafab` moved since this step was written. The Metal file merged with no conflict: by the Metal rule of the Global Constraints it is not adapted, and step 13 records that.
+
+- [ ] **Step 3: Resolve `src/NoGraphicsAPI.cpp` in commit `8c1d2b2`**
+
+The conflict is in `create_device`. `petafab` split the descriptor entry points into a descriptor-heap branch and a descriptor-buffer branch, and added the `vkCmdDrawMeshTasksEXT` check and `create_descriptor_bindings` after them. The topic adds two lines that load `vkSetDebugUtilsObjectNameEXT` before the address-command loads. The resolution keeps `petafab`'s side whole and puts the topic's two lines after it.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+python3 - "$W/src/NoGraphicsAPI.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 4')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 8c1d2b2 ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 8c1d2b2 ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+assert ours.endswith('    if (error != Error::none) return fail_device_creation(state, error);\n'), 'the petafab side is not the one this step was written for'
+assert theirs == ('    if (debug_utils)\n'
+                  '        state->fn.set_debug_utils_object_name = load_device_proc<PFN_vkSetDebugUtilsObjectNameEXT>(state->device, "vkSetDebugUtilsObjectNameEXT");\n'), 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + ours + theirs + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Before: `3`. Then `resolved`. After: `0`. If an `AssertionError` prints, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0` and the script prints `no conflict markers`. Then go on to step 4, which checks that resolution.
+
+- [ ] **Step 4: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add src/NoGraphicsAPI.cpp
+diff <(git -C "$W" show --format= 8c1d2b2 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`, the comparison prints the lines of `src/NoGraphicsAPI.cpp` and no `same`. After: only `same`. Every added and removed line of the replayed commit equals one of `8c1d2b2`, so the fix itself is unchanged and only its context moved. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 5: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg1" <<'EOF'
+feat(vulkan): name heaps, textures, views and pipelines through VK_EXT_debug_utils (nga-col.6)
+
+A frame capture showed every object as <type>_<uid>, and a consumer
+cannot name objects itself because the header exposes no native handle.
+set_debug_name overloads now name GPU heaps, texture heaps, textures,
+render views, texture and sampler descriptor heaps and PSOs.
+
+The instance enables VK_EXT_debug_utils in every build when it is
+offered. Before, only builds without NDEBUG enabled it, so a capture of
+a release build could not show names. The messenger and the validation
+layer stay debug-only. The new enable line sits between unchanged lines,
+so the merge with the linux-wsi edit of debug_utils_available is clean.
+
+Without the extension the calls do nothing. Metal ignores the names.
+test_debug_utils records the calls that reach
+vkSetDebugUtilsObjectNameEXT and checks the no-op path with the
+extension hidden.
+
+Replayed onto petafab (nga-col.43.6). Resolved src/NoGraphicsAPI.cpp:
+petafab splits the descriptor entry points of create_device into a
+descriptor-heap branch and a descriptor-buffer branch, and adds the
+vkCmdDrawMeshTasksEXT check and create_descriptor_bindings after them.
+The resolution keeps petafab's block whole and loads
+vkSetDebugUtilsObjectNameEXT after it, before the address-command loads,
+the same place the load had on main.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01P3tRgezKNVMkM2ynZVbDDf
+EOF
+git -C "$W" commit -F "$B/msg1"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `8c1d2b2` with one paragraph added before its trailers. Expected: the commit prints `[detached HEAD <sha>] feat(vulkan): name heaps, textures, views and pipelines through VK_EXT_debug_utils (nga-col.6)`. The rebase applies `(2/4)` and `(3/4)` with no conflict, then stops at `Rebasing (4/4)` with `CONFLICT (content): Merge conflict in docs/vulkan-support.md` and `error: could not apply 118529e... docs(vulkan): VK_EXT_debug_utils is on in every build (nga-col.6, nga-col.8)`. The status prints only `UU docs/vulkan-support.md`. A conflict at `(2/4)` or `(3/4)`, or in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 6: Resolve `docs/vulkan-support.md` in commit `118529e`**
+
+`petafab` rewrote the paragraph on windowed devices: the maintenance extensions are used when available, and core presentation is the fallback. The topic replaces the last sentence of that paragraph, the one on `VK_EXT_debug_utils`, with four lines. The resolution keeps `petafab`'s paragraph and replaces only that sentence.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/docs/vulkan-support.md"
+python3 - "$W/docs/vulkan-support.md" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 7')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 118529e ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 118529e ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+old = 'Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.\n'
+new = ('Every build enables `VK_EXT_debug_utils` when the instance offers it. `set_debug_name` and the\n'
+       '`begin_debug_label`/`end_debug_label` pair use it, so frame captures of release builds show object\n'
+       'names and command regions. Without the extension these calls do nothing. Debug builds also enable\n'
+       'the Khronos validation layer and a debug messenger when available.\n')
+assert ours.endswith(old) and ours.count(old) == 1, 'the petafab side is not the one this step was written for'
+assert theirs.endswith(new), 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + ours.replace(old, new) + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/docs/vulkan-support.md"
+```
+
+Before: `3`. Then `resolved`. After: `0`. On an `AssertionError`, run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 7 checks it.
+
+- [ ] **Step 7: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add docs/vulkan-support.md
+diff <(git -C "$W" show --format= 118529e | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`: the lines of `docs/vulkan-support.md` and no `same`. After: only `same`. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 8: Commit the resolved commit and finish the rebase**
+
+```bash
+cat > "$B/msg4" <<'EOF'
+docs(vulkan): VK_EXT_debug_utils is on in every build (nga-col.6, nga-col.8)
+
+Replayed onto petafab (nga-col.43.6). Resolved docs/vulkan-support.md:
+petafab rewrites the paragraph on windowed devices, which now use the
+maintenance extensions when available and fall back to core presentation.
+The resolution keeps petafab's paragraph and replaces only its last
+sentence, the one on VK_EXT_debug_utils, with the four lines of this
+commit.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01P3tRgezKNVMkM2ynZVbDDf
+EOF
+git -C "$W" commit -F "$B/msg4"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+The message is the original message of `118529e` with one paragraph added before its trailers. Expected: the commit line `[detached HEAD <sha>] docs(vulkan): VK_EXT_debug_utils is on in every build (nga-col.6, nga-col.8)`, then `Successfully rebased and updated refs/heads/debug-utils.`, no status lines, and `debug-utils`.
+
+- [ ] **Step 9: Compare the replayed commits with the old ones**
+
+```bash
+git -C "$W" merge-base --is-ancestor petafab debug-utils; echo "based=$?"
+git -C "$W" log --oneline petafab..debug-utils
+git -C "$W" range-diff --creation-factor=100 main..pre-petafab/debug-utils petafab..debug-utils > "$B/range-diff.txt"
+grep -E '^[0-9-]+: ' "$B/range-diff.txt"
+pm() { git -C "$W" show --format= "$1" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+set -- $(git -C "$W" rev-list --reverse main..pre-petafab/debug-utils)
+for n in $(git -C "$W" rev-list --reverse petafab..debug-utils); do
+    diff <(pm "$1") <(pm "$n") > /dev/null && echo "same $(git -C "$W" rev-parse --short=7 "$1")" || echo "FAIL: $(git -C "$W" rev-parse --short=7 "$1") changed"
+    shift
+done | tee "$B/pairs.txt"
+git -C "$W" diff --stat petafab debug-utils | tail -1
+git -C "$W" diff --stat main pre-petafab/debug-utils | tail -1
+```
+
+Before (step 1): `based=1`. After: `based=0`. The log prints 4 lines, newest first: `docs(vulkan): VK_EXT_debug_utils is on in every build (nga-col.6, nga-col.8)`, `fix(vulkan): assert live handles in set_debug_name (nga-col.6)`, `feat(vulkan): open and close named command regions through VK_EXT_debug_utils (nga-col.8)`, `feat(vulkan): name heaps, textures, views and pipelines through VK_EXT_debug_utils (nga-col.6)`. The range-diff pairs all 4 commits: `1:  8c1d2b2 !`, `2:  c629a88 !`, `3:  769126f =`, `4:  118529e !`. A `!` comes from moved context and from the paragraph added to the messages of `8c1d2b2` and `118529e`. `--creation-factor=100` makes git pair `118529e`, whose context changed more than its 4 lines. The loop prints `same 8c1d2b2`, `same c629a88`, `same 769126f`, `same 118529e` and no `FAIL:` line. The two `--stat` lines are equal: `6 files changed, 372 insertions(+), 2 deletions(-)`. A `FAIL:` line or two different `--stat` lines mean that the replay changed the fix: stop and report.
+
+- [ ] **Step 10: Run `test_debug_utils` in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target NoGraphicsAPI test_debug_utils > "$B/dbg.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_debug_utils$' --timeout 120 -V > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'Debug utils:|tests passed|Failed|\*\*\*' "$B/dbg.ctest"
+```
+
+Before: `petafab` has no `tests/debug_utils_test.cpp` (`git -C "$W" cat-file -e petafab:tests/debug_utils_test.cpp` exits 128), so no such test exists there. After: `cfg=ok`, `build=0`, `ctest=0`, a line that ends `Debug utils: 0 failures`, and `100% tests passed, 0 tests failed out of 1`. A `***Skipped` line means that the device lacks a required feature: stop and report. A `FAILED:` line in `$B/dbg.ctest` names the check that failed: stop and report it.
+
+- [ ] **Step 11: Run `test_debug_utils` in a Release build**
+
+```bash
+cmake -S "$W" -B "$B/rel" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_debug_utils > "$B/rel.build" 2>&1; echo build=$?
+ctest --test-dir "$B/rel" -R '^test_debug_utils$' --timeout 120 -V > "$B/rel.ctest" 2>&1; echo ctest=$?
+grep -E 'Debug utils:|tests passed|Failed|\*\*\*' "$B/rel.ctest"
+```
+
+Expected: `cfg=ok`, `build=0`, `ctest=0`, a line that ends `Debug utils: 0 failures`, and `100% tests passed, 0 tests failed out of 1`. This build defines `NDEBUG`, so a pass shows that names and labels reach the driver with `NDEBUG`. Step 12 shows that the test would see it if they did not.
+
+- [ ] **Step 12: Prove that the Release test sees names turned off under `NDEBUG`**
+
+The mutant puts `debug_utils` back behind `NDEBUG`, as `petafab` has it, so a Release build enables no `VK_EXT_debug_utils`. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/rel --target test_debug_utils > /dev/null && $B/rel/tests/test_debug_utils" \
+    --expect '^FAILED: GPU heap buffer is named$' \
+    --edit src/NoGraphicsAPI.cpp '    const bool debug_utils = has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);' \
+    $'#if defined(NDEBUG)\n    const bool debug_utils = false;\n#else\n    const bool debug_utils = has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);\n#endif' ) > "$B/mutate.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate.txt` is `KILLED`, the lines that match `--expect` include `FAILED: GPU heap buffer is named`, and the status prints nothing, because `mutate.sh` put the file back. `SURVIVED` or `WRONG REASON` means that the Release test does not see the `NDEBUG` path: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 13: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 6: debug-utils replayed onto petafab. New tip: $(git -C "$W" rev-parse debug-utils)."
+    echo "Conflicts: 8c1d2b2 in src/NoGraphicsAPI.cpp. petafab splits the descriptor entry points of create_device into heap and buffer branches; the vkSetDebugUtilsObjectNameEXT load goes after petafab's block, before the address-command loads. 118529e in docs/vulkan-support.md. petafab rewrote the windowed-device paragraph; only its last sentence, on VK_EXT_debug_utils, is replaced by the topic's four lines. c629a88 and 769126f applied with no conflict."
+    echo "Dropped: none. petafab has no object names or command labels of its own (git grep -n -i 'debug_name|debug_label|ObjectName' petafab -- src include prints nothing)."
+    echo "Metal: the hunks of 8c1d2b2 (seven set_debug_name stubs) and c629a88 (begin_debug_label and end_debug_label stubs) in src/NoGraphicsAPIMetal.mm applied with no conflict and unchanged. They were not compiled."
+    echo "range-diff --creation-factor=100 main..pre-petafab/debug-utils petafab..debug-utils:"
+    cat "$B/range-diff.txt"
+    echo "Added and removed lines per pair:"
+    cat "$B/pairs.txt"
+    echo "Debug build:"
+    grep -E 'Debug utils:|tests passed' "$B/dbg.ctest"
+    echo "Release build:"
+    grep -E 'Debug utils:|tests passed' "$B/rel.ctest"
+    echo "Release mutant, debug_utils false under NDEBUG: $(head -1 "$B/mutate.txt")"
+} > "$B/note.txt"
+( cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd note nga-col.43.6 --file "$B/note.txt" )
+```
+
+Expected: `bd note` exits 0. `bd show nga-col.43.6` then shows the note with the range-diff, 4 `same` lines and `KILLED`. No commit: the rebase wrote the commits.
+
+- [ ] **Step 14: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+```
+
+Expected: `clean`, and no status lines.
 
 ---
 
