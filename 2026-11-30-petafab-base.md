@@ -656,8 +656,8 @@ Expected: `clean`, and no status lines.
 
 ### Task 7: Replay `surface-formats` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `surface-formats` holds its commits on top of `petafab`, with its conflict in `tests/startup_failures_test.cpp` resolved, or is reduced to the commits that `petafab` does not cover.
 
@@ -667,9 +667,9 @@ Expected: `clean`, and no status lines.
 - In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 - When `petafab` already covers every commit of the topic, the branch equals `petafab`, the bd task notes say so, and Task 13 records the empty topic in the `CLAUDE.md` table.
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `tests/startup_failures_test.cpp`
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (through the rebase; `087810a` and `f1b48bd` apply with no conflict)
+- Modify: `tests/startup_failures_test.cpp` (through the rebase; conflicts in `087810a` and `64d72a6`)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/surface-formats` (source: Task 1 Produces).
@@ -678,6 +678,345 @@ Expected: `clean`, and no status lines.
 **Assumptions:**
 - A1: the worktree `.worktrees/surface-formats` holds `surface-formats` (source: `git worktree list`, 2026-11-30).
 - A2: the topic has 3 commits on `main` (source: `git rev-list --count main..surface-formats`, 2026-11-30).
+- A3: `petafab` covers no commit of the topic. Its `recreate_swapchain` still counts the surface formats and then fills them, in two calls to `vkGetPhysicalDeviceSurfaceFormatsKHR`, and it has no repeated query (source: `git show petafab:src/NoGraphicsAPI.cpp`, 2026-12-01). The last acceptance criterion therefore does not apply.
+- A4: the replay conflicts only in `tests/startup_failures_test.cpp`: two blocks in `087810a` (the list of `#define` stubs, and the function after `pipeline_failures`, where `petafab` adds `optional_capabilities`) and one block in `64d72a6`. `src/NoGraphicsAPI.cpp` merges with no conflict, and `f1b48bd` applies cleanly (source: trial rebase on `0e1ef38` with `rerere.enabled=false`, 2026-12-01). `.git/rr-cache` holds no resolution of these blocks, so rerere records new preimages.
+
+- [ ] **Step 1: Check the worktree and make the scratch directory**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse surface-formats pre-petafab/surface-formats
+git -C "$W" rev-list --count main..surface-formats
+git -C "$W" merge-base --is-ancestor petafab surface-formats; echo "based=$?"
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: no status lines, `surface-formats`, two equal shas `f1b48bd954bc0398214d8d9909b51b3de1c4d31b`, `3`, `based=1`, and the `B=` line. Otherwise stop and report. `based=1` is the RED value of the first acceptance criterion. Every later step uses `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Measure the RED values on `petafab`**
+
+```bash
+git -C "$W" show petafab:src/NoGraphicsAPI.cpp | grep -c 'vkGetPhysicalDeviceSurfaceFormatsKHR('
+git -C "$W" show petafab:tests/startup_failures_test.cpp | grep -c '^void surface_format_failures('
+git -C "$W" show petafab:tests/startup_failures_test.cpp | grep -c '^    surface_format_failures(device);$'
+```
+
+Expected: `2`, `0`, `0`. `petafab` counts the surface formats and fills them in a second call, which is the bug the topic fixes, so no commit of the topic is dropped. Step 10 measures the same three counts on the topic. If the first count is not `2`, `petafab` moved: stop and report.
+
+- [ ] **Step 3: Start the rebase**
+
+```bash
+GIT_EDITOR=true git -C "$W" rebase --onto petafab main surface-formats
+git -C "$W" status --porcelain
+```
+
+Expected: the rebase stops at the first commit with `Auto-merging src/NoGraphicsAPI.cpp`, `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp` and `error: could not apply 087810a... fix(vulkan): query the surface formats with one call`. This clone has `rerere.enabled`, so git also prints `Recorded preimage for 'tests/startup_failures_test.cpp'`, or `Resolved 'tests/startup_failures_test.cpp' using previous resolution.` Either is fine: step 5 checks the result. The status prints exactly these 2 lines:
+
+```
+M  src/NoGraphicsAPI.cpp
+UU tests/startup_failures_test.cpp
+```
+
+If another file is conflicted, run `git -C "$W" rebase --abort`, then stop and report: `petafab` moved since this step was written.
+
+- [ ] **Step 4: Resolve `tests/startup_failures_test.cpp` in commit `087810a`**
+
+The file has two conflict blocks. In the list of `#define` stubs, `petafab` adds the stubs of `vkGetPhysicalDeviceFeatures2`, `vkGetPhysicalDeviceProperties2` and `vkGetDescriptorSetLayoutSupport`, and the topic adds the stubs of `vkGetPhysicalDeviceSurfaceFormatsKHR` and `vkGetPhysicalDeviceSurfaceCapabilities2KHR` at the same place. After `pipeline_failures`, `petafab` adds `optional_capabilities`, and the topic adds `surface_format_failures`. Both blocks take `petafab`'s side, then the topic's side. In the second block the function closing brace of `optional_capabilities` and a blank line go between the two, because git left only one closing `}` after the block. The stub functions and the call `surface_format_failures(device);` in `main` merged with no conflict.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 5')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n>>>>>>> 087810a ') == 2, 'expected exactly two conflict blocks'
+blocks = []
+pos = 0
+for _ in range(2):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 087810a ', mid)
+    end_line = s.index('\n', end) + 1
+    blocks.append((start, s[start + len('<<<<<<< HEAD\n'):mid], s[mid + len('=======\n'):end], end_line))
+    pos = end_line
+(start1, ours1, theirs1, end1), (start2, ours2, theirs2, end2) = blocks
+assert ours1 == ('#define vkGetPhysicalDeviceFeatures2 test_vkGetPhysicalDeviceFeatures2\n'
+                 '#define vkGetPhysicalDeviceProperties2 test_vkGetPhysicalDeviceProperties2\n'
+                 '#define vkGetDescriptorSetLayoutSupport test_vkGetDescriptorSetLayoutSupport\n'), 'the petafab side of the define list is not the one this step was written for'
+assert theirs1 == ('#define vkGetPhysicalDeviceSurfaceFormatsKHR test_vkGetPhysicalDeviceSurfaceFormatsKHR\n'
+                   '#define vkGetPhysicalDeviceSurfaceCapabilities2KHR test_vkGetPhysicalDeviceSurfaceCapabilities2KHR\n'), 'the topic side of the define list is not the one this step was written for'
+assert ours2.startswith('void optional_capabilities(gpu::Device* device) noexcept\n{\n') and ours2.endswith('    hide_optional_features = false;\n'), 'the petafab side after pipeline_failures is not the one this step was written for'
+assert theirs2.startswith('void surface_format_failures(gpu::Device* device) noexcept\n{\n') and theirs2.endswith('        surface_format_counts = {};\n    }\n'), 'the topic side after pipeline_failures is not the one this step was written for'
+assert s[end2:].startswith('}\n\n'), 'the line after the second block is not the closing brace'
+open(path, 'w').write(s[:start1] + ours1 + theirs1 + s[end1:start2] + ours2 + '}\n\n' + theirs2 + s[end2:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `6`. Then `resolved`. After: `0`. If an `AssertionError` prints, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0` and the script prints `no conflict markers`. Then go on to step 5, which checks that resolution.
+
+- [ ] **Step 5: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add tests/startup_failures_test.cpp
+diff <(git -C "$W" show --format= 087810a | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`, the comparison prints the lines of `tests/startup_failures_test.cpp` and no `same`. After: only `same`. Every added and removed line of the replayed commit, in both files, equals one of `087810a`, so the fix itself is unchanged and only its context moved. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 6: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg1" <<'EOF'
+fix(vulkan): query the surface formats with one call
+
+The swapchain setup counted the surface formats and then filled them in
+a second call. The NVIDIA 615.78.08 Wayland driver returns a short list
+for one query under parallel window load. A short count followed by a
+full fill then returned VK_INCOMPLETE, and error_from_vk reported it as
+a driver error, so device creation failed.
+
+Query once with the full capacity, as the extension enumerations do.
+VK_INCOMPLETE now means more than max_surface_formats formats and maps
+to Error::unsupported. A short list still holds the SRGB_NONLINEAR
+entries. An extended color space can still meet a short list. That
+case is a separate bead.
+
+The test stubs the format and capabilities queries and calls
+recreate_swapchain on a headless device, because main has no Linux
+presentation path.
+
+Replayed onto petafab (nga-col.43.7). Resolved
+tests/startup_failures_test.cpp in two places. In the list of injected
+entry points, petafab adds the stubs of vkGetPhysicalDeviceFeatures2,
+vkGetPhysicalDeviceProperties2 and vkGetDescriptorSetLayoutSupport, and
+the two surface stubs of this commit follow them. After
+pipeline_failures, petafab adds optional_capabilities, and
+surface_format_failures follows it. src/NoGraphicsAPI.cpp merged with
+no conflict: petafab's recreate_swapchain still counts the surface
+formats and then fills them in a second call.
+
+Refs: nga-col.5
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0153XfARmbjXdLCTbFNfbeCJ
+EOF
+diff <(git -C "$W" log -1 --format=%B 087810a | grep -v '^$') <(grep -v '^$' "$B/msg1") | grep -c '^<'
+git -C "$W" commit -F "$B/msg1"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `087810a` with one paragraph added before its `Refs:` line. The `diff` count is `0`: no non-blank line of the original message is lost. Any other count: do not commit, fix `$B/msg1` against `git -C "$W" log -1 --format=%B 087810a`, and run the step again. Expected after that: the commit prints `[detached HEAD <sha>] fix(vulkan): query the surface formats with one call`. The rebase then stops at `Rebasing (2/3)` with `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp` and `error: could not apply 64d72a6... test(vulkan): move the surface format test next to the command failures`. The status prints only `UU tests/startup_failures_test.cpp`. A conflict in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 7: Resolve `tests/startup_failures_test.cpp` in commit `64d72a6`**
+
+The commit moves `surface_format_failures` from after `pipeline_failures` to after `command_failures`. The move to after `command_failures` applied with no conflict. The removal conflicts, because the old copy now follows `petafab`'s `optional_capabilities`. The topic side of the block is empty. `petafab`'s side holds `optional_capabilities`, a blank line and the old copy of `surface_format_failures`. The resolution keeps that side up to the start of `void surface_format_failures(` and drops the old copy.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 8')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 64d72a6 ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 64d72a6 ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+assert theirs == '', 'the topic side is not empty'
+assert ours.startswith('void optional_capabilities(gpu::Device* device) noexcept\n{\n') and ours.count('void surface_format_failures(') == 1, 'the petafab side is not the one this step was written for'
+keep = ours[:ours.index('void surface_format_failures(')]
+assert keep.endswith('    hide_optional_features = false;\n}\n\n'), 'optional_capabilities does not end where this step expects'
+assert s.count('void surface_format_failures(') == 2, 'expected the moved copy and the old copy of surface_format_failures'
+open(path, 'w').write(s[:start] + keep + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+grep -c '^void surface_format_failures(' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `3`. Then `resolved`. After: `0` and `1`. On an `AssertionError`, run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 8 checks it.
+
+- [ ] **Step 8: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add tests/startup_failures_test.cpp
+diff <(git -C "$W" show --format= 64d72a6 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`: the lines of `tests/startup_failures_test.cpp` and no `same`. After: only `same`. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 9: Commit the resolved commit and finish the rebase**
+
+```bash
+cat > "$B/msg2" <<'EOF'
+test(vulkan): move the surface format test next to the command failures
+
+The linux-wsi and presentation topics add their tests after
+pipeline_failures. The surface format test there conflicted with them
+in the merge into integration.
+
+Replayed onto petafab (nga-col.43.7). Resolved
+tests/startup_failures_test.cpp: petafab adds optional_capabilities
+after pipeline_failures, so the old copy of surface_format_failures,
+which this commit removes, follows optional_capabilities. The
+resolution keeps optional_capabilities whole and removes only the old
+copy. The move to after command_failures applied with no conflict.
+
+Refs: nga-col.5
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0153XfARmbjXdLCTbFNfbeCJ
+EOF
+diff <(git -C "$W" log -1 --format=%B 64d72a6 | grep -v '^$') <(grep -v '^$' "$B/msg2") | grep -c '^<'
+git -C "$W" commit -F "$B/msg2"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+The message is the original message of `64d72a6` with one paragraph added before its `Refs:` line. The `diff` count is `0`; any other count: do not commit, fix `$B/msg2` against the original, and run the step again. Expected after that: the commit line `[detached HEAD <sha>] test(vulkan): move the surface format test next to the command failures`, then `Rebasing (3/3)` with no conflict, `Successfully rebased and updated refs/heads/surface-formats.`, no status lines, and `surface-formats`. A conflict at `(3/3)`: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 10: Compare the replayed commits with the old ones**
+
+```bash
+git -C "$W" merge-base --is-ancestor petafab surface-formats; echo "based=$?"
+git -C "$W" log --oneline petafab..surface-formats
+git -C "$W" range-diff --creation-factor=100 main..pre-petafab/surface-formats petafab..surface-formats > "$B/range-diff.txt"
+grep -E '^[0-9-]+: ' "$B/range-diff.txt"
+pm() { git -C "$W" show --format= "$1" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+set -- $(git -C "$W" rev-list --reverse main..pre-petafab/surface-formats)
+for n in $(git -C "$W" rev-list --reverse petafab..surface-formats); do
+    diff <(pm "$1") <(pm "$n") > /dev/null && echo "same $(git -C "$W" rev-parse --short=7 "$1")" || echo "FAIL: $(git -C "$W" rev-parse --short=7 "$1") changed"
+    shift
+done | tee "$B/pairs.txt"
+git -C "$W" diff --stat petafab surface-formats | tail -1
+git -C "$W" diff --stat main pre-petafab/surface-formats | tail -1
+grep -c 'vkGetPhysicalDeviceSurfaceFormatsKHR(' "$W/src/NoGraphicsAPI.cpp"
+grep -c '^void surface_format_failures(' "$W/tests/startup_failures_test.cpp"
+grep -c '^    surface_format_failures(device);$' "$W/tests/startup_failures_test.cpp"
+```
+
+Before (step 1): `based=1`. After: `based=0`. The log prints 3 lines, newest first: `fix(vulkan): query the surface formats again when the requested pair is absent`, `test(vulkan): move the surface format test next to the command failures`, `fix(vulkan): query the surface formats with one call`. The range-diff pairs all 3 commits: `1:  087810a !`, `2:  64d72a6 !`, `3:  f1b48bd !`. A `!` comes from moved context, and for `087810a` and `64d72a6` also from the paragraph added to the message. The loop prints `same 087810a`, `same 64d72a6`, `same f1b48bd` and no `FAIL:` line. The two `--stat` lines are equal: `2 files changed, 84 insertions(+), 19 deletions(-)`. A `FAIL:` line or two different `--stat` lines mean that the replay changed the fix: stop and report. The three counts: before (step 2) `2`, `0`, `0`; after `1`, `1`, `1`. The one call of `vkGetPhysicalDeviceSurfaceFormatsKHR` sits in the bounded query loop of `f1b48bd`, so `recreate_swapchain`, which `set_swapchain_format` and `set_swapchain_vsync` call, no longer counts before it fills.
+
+- [ ] **Step 11: Run `test_startup_failures` in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target NoGraphicsAPI test_startup_failures > "$B/dbg.build" 2>&1; echo build=$?
+grep -E ': warning: ' "$B/dbg.build"
+ctest --test-dir "$B/dbg" -R '^test_startup_failures' --timeout 120 -V > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -oE 'FAIL: .*' "$B/dbg.ctest" | tee "$B/fails.txt"
+grep -cvE '^FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' "$B/fails.txt"
+grep -E 'Startup failure returns and cleanup:|tests passed|\*\*\*' "$B/dbg.ctest"
+```
+
+Expected: `cfg=ok`, `build=0`, and exactly one warning line, `<W>/src/NoGraphicsAPI.cpp:<line>:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]`, on `petafab`'s transfer-queue mask, which the `clang-warnings` topic fixes and this topic does not touch. Then `ctest=8`, and exactly the 2 inherited `FAIL:` lines of bug nga-col.45:
+
+```
+FAIL: available and optional extensions are omitted from the diagnostic [No compatible GPU found.
+FAIL: all missing required extensions are listed [No compatible GPU found.
+```
+
+The count of other `FAIL:` lines is `0`. The last grep prints a line that ends `Startup failure returns and cleanup: 2 failures`, `0% tests passed, 1 tests failed out of 1` and the `***Failed` line of the test. By the Global Constraint "Inherited failure" this is a pass. Any other `FAIL:` line, or a count other than `2 failures`, is a finding: stop and report it. A `***Skipped` line means that the device lacks a required feature: stop and report. Steps 12 to 14 show that the surface format checks run and can fail on this base.
+
+- [ ] **Step 12: Prove that the test sees a count query before the fill**
+
+The mutant puts a count query back in front of the fill, as `petafab` has it: a list that grows between the two queries then returns `VK_INCOMPLETE`. The `--run` command drops the 2 inherited `FAIL:` lines and keeps the summary line, so the control run is green, and a run that dies before its summary prints nothing and is red. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures > /dev/null && { $B/dbg/tests/test_startup_failures 2>&1; true; } | grep -vE '^FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' | grep -E '^(FAIL: |Startup failure returns and cleanup: )'" \
+    --expect '^FAIL: a format list that grows after the first query keeps the swapchain setup \[' \
+    --edit src/NoGraphicsAPI.cpp 'uint32 surface_format_count = max_surface_formats;' \
+    'uint32 surface_format_count = 0; vkGetPhysicalDeviceSurfaceFormatsKHR(device.physical_device, device.surface, &surface_format_count, nullptr); if (surface_format_count > max_surface_formats) surface_format_count = max_surface_formats;' ) > "$B/mutate-count.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate-count.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate-count.txt` is `KILLED`, the lines that match `--expect` include `FAIL: a format list that grows after the first query keeps the swapchain setup []`, and the status prints nothing, because `mutate.sh` put the file back. `SURVIVED` or `WRONG REASON` means that the test does not see the count query: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 13: Prove that the test sees a single query when the pair is absent**
+
+The mutant bounds the query loop of `f1b48bd` to one query, so a short first list that lacks the extended color space fails the setup. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures > /dev/null && { $B/dbg/tests/test_startup_failures 2>&1; true; } | grep -vE '^FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' | grep -E '^(FAIL: |Startup failure returns and cleanup: )'" \
+    --expect '^FAIL: a color space missing from a short first list is found by a second query \[' \
+    --edit src/NoGraphicsAPI.cpp 'query < max_surface_format_queries && !format_supported' 'query < 1 && !format_supported' ) > "$B/mutate-loop.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate-loop.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line `KILLED`, the matched line `FAIL: a color space missing from a short first list is found by a second query []`, and no status lines. `SURVIVED` or `WRONG REASON`: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 14: Prove that the test sees a truncated list taken as complete**
+
+The mutant maps `VK_INCOMPLETE` to `Error::none`, so a surface with more formats than `max_surface_formats` passes on its first 64 entries. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures > /dev/null && { $B/dbg/tests/test_startup_failures 2>&1; true; } | grep -vE '^FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' | grep -E '^(FAIL: |Startup failure returns and cleanup: )'" \
+    --expect '^FAIL: more formats than the wrapper holds reject the surface \[' \
+    --edit src/NoGraphicsAPI.cpp 'format_result == VK_INCOMPLETE ? Error::unsupported : ' 'format_result == VK_INCOMPLETE ? Error::none : ' ) > "$B/mutate-incomplete.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate-incomplete.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line `KILLED`, the matched line `FAIL: more formats than the wrapper holds reject the surface []`, and no status lines. `SURVIVED` or `WRONG REASON`: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 15: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 7: surface-formats replayed onto petafab. New tip: $(git -C "$W" rev-parse surface-formats)."
+    echo "Conflicts: 087810a in tests/startup_failures_test.cpp, two blocks. The #define stub list takes petafab's 3 stubs (vkGetPhysicalDeviceFeatures2, vkGetPhysicalDeviceProperties2, vkGetDescriptorSetLayoutSupport), then the topic's 2 surface stubs. After pipeline_failures, petafab's optional_capabilities comes first, then surface_format_failures. src/NoGraphicsAPI.cpp auto-merged. 64d72a6 in tests/startup_failures_test.cpp, one block: the topic side is empty; petafab's side is kept up to the start of the old copy of surface_format_failures, which the commit removes. f1b48bd applied with no conflict."
+    echo "Dropped: none. petafab's recreate_swapchain counts and then fills the surface formats in two calls (git show petafab:src/NoGraphicsAPI.cpp | grep -c 'vkGetPhysicalDeviceSurfaceFormatsKHR(' prints 2; the topic prints 1)."
+    echo "Metal: the topic has no Metal hunk."
+    echo "range-diff --creation-factor=100 main..pre-petafab/surface-formats petafab..surface-formats:"
+    cat "$B/range-diff.txt"
+    echo "Added and removed lines per pair:"
+    cat "$B/pairs.txt"
+    echo "Debug build, ctest -R '^test_startup_failures': only the 2 inherited FAIL lines of nga-col.45 (Global Constraints, Inherited failure):"
+    cat "$B/fails.txt"
+    grep -E 'Startup failure returns and cleanup:' "$B/dbg.ctest"
+    echo "Mutant, count query before the fill: $(head -1 "$B/mutate-count.txt")"
+    echo "Mutant, one query in the loop: $(head -1 "$B/mutate-loop.txt")"
+    echo "Mutant, VK_INCOMPLETE as Error::none: $(head -1 "$B/mutate-incomplete.txt")"
+} > "$B/note.txt"
+( cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd note nga-col.43.7 --file "$B/note.txt" )
+```
+
+Expected: `bd note` exits 0. `bd show nga-col.43.7` then shows the note with the range-diff, 3 `same` lines, the 2 inherited `FAIL:` lines and 3 `KILLED`. No commit: the rebase wrote the commits.
+
+- [ ] **Step 16: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+```
+
+Expected: `clean`, and no status lines.
 
 ---
 
