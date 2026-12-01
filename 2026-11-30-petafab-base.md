@@ -682,8 +682,8 @@ Expected: `clean`, and no status lines.
 
 ### Task 8: Replay `calibrated-timestamps` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `calibrated-timestamps` holds its commits on top of `petafab`, with its conflicts in `src/NoGraphicsAPI.cpp` and `tests/CMakeLists.txt` resolved, and with its Metal definition of `calibrate_timestamps` kept under the Metal rule of the Global Constraints.
 
@@ -692,13 +692,15 @@ Expected: `clean`, and no status lines.
 - In a Debug build of the topic, `ctest -R '^test_(timestamp_calibration|api)$'` passes.
 - `git grep -n 'calibrate_timestamps(' calibrated-timestamps -- src/NoGraphicsAPIMetal.mm` prints one definition. The Metal record follows the Metal rule of the Global Constraints: a commit message when the definition was adapted or stubbed, the bd task notes when it applied unchanged.
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `src/NoGraphicsAPIMetal.mm`
-- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/api_test.cpp`
-- Modify: `tests/timestamp_calibration_test.cpp`
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (conflicts resolved in steps 4, 7 and 10)
+- Modify: `tests/CMakeLists.txt` (conflict resolved in step 4)
+- Modify: `src/NoGraphicsAPIMetal.mm` (through the rebase, no conflict)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (through the rebase, no conflict)
+- Modify: `tests/api_test.cpp` (through the rebase, no conflict)
+- Modify: `docs/vulkan-support.md` (through the rebase, no conflict)
+- Modify: `docs/metal-support.md` (through the rebase, no conflict)
+- Create: `tests/timestamp_calibration_test.cpp` (through the rebase, no conflict; the file is absent on `petafab`)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/calibrated-timestamps` (source: Task 1 Produces).
@@ -706,7 +708,563 @@ Expected: `clean`, and no status lines.
 
 **Assumptions:**
 - A1: the worktree `.worktrees/calibrated-timestamps` holds `calibrated-timestamps` (source: `git worktree list`, 2026-11-30).
+  - checked 2026-12-01: holds. The worktree is clean, on `calibrated-timestamps` at `7d1fc5b`, equal to `pre-petafab/calibrated-timestamps`.
 - A2: the spec of the topic is `2026-10-26-calibrated-timestamps-design.md` on branch `plans`, section "Metal backend".
+  - checked 2026-12-01: holds. The section is `## Metal backend (`src/NoGraphicsAPIMetal.mm`)`.
+- A3 (added by the specifier, 2026-12-01): a trial rebase of `pre-petafab/calibrated-timestamps` onto `petafab` (`0e1ef38`) in a scratch worktree, with rerere off, stops three times: at `14041d3` (`src/NoGraphicsAPI.cpp` 2 blocks, `tests/CMakeLists.txt` 1 block), at `aa1eab4` (`src/NoGraphicsAPI.cpp` 4 blocks) and at `7d1fc5b` (`src/NoGraphicsAPI.cpp` 3 blocks). `5463da2` (Metal) and `7586088` (docs) apply with no conflict. With the resolutions of steps 4, 7 and 10, the topic diff against `petafab` equals the old topic diff against `main` except the size of `enabled_device_extensions` (old 7 to 8, new 10 to 11), and `test_timestamp_calibration` and `test_api` pass in a Debug build.
+- A4 (added by the specifier, 2026-12-01): `petafab` already enables `VK_KHR_calibrated_timestamps` itself, inside `#if defined(_WIN32)` when `presentation` and `selected.relative_present` hold (`git show petafab:src/NoGraphicsAPI.cpp`, the `enabled_device_extensions` block of `create_device`). The topic pushes the name too when `calibrated_timestamps` holds, so on that Windows path the name appears twice. `/usr/share/vulkan/registry/validusage.json` holds no `VkDeviceCreateInfo` rule against a repeated name. The resolution sizes the array for the worst case (11) and does not edit petafab's line, which `linux-wsi` also edits. The commit message of step 5 records this.
+
+- [ ] **Step 1: Check the worktree**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse calibrated-timestamps pre-petafab/calibrated-timestamps
+git -C "$W" rev-parse petafab
+git -C "$W" log --oneline main..calibrated-timestamps
+```
+
+Expected: no status lines, `calibrated-timestamps`, two equal shas (`7d1fc5be37a9f4a6d2740797633e74798d8adfe4`), `0e1ef38dc43bfed5015d9828d85096121b128630`, and 5 lines:
+
+```
+7d1fc5b refactor(vulkan): place the calibration members away from lines that other topics edit
+aa1eab4 refactor(vulkan): query the time domains once for the selected device, KHR only (nga-col.7)
+7586088 docs(api): name no clock behind the Metal CPU timestamp (nga-col.7)
+5463da2 feat(metal): pair a GPU tick with the CPU clock through sampleTimestamps (nga-col.7)
+14041d3 feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)
+```
+
+Otherwise stop and report: the resolutions below were written against these exact commits.
+
+- [ ] **Step 2: Record the RED values**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+git -C "$W" merge-base --is-ancestor petafab calibrated-timestamps; echo "ancestor=$?"
+git -C "$W" grep -n 'calibrate_timestamps(' petafab -- src/NoGraphicsAPIMetal.mm; echo "metal=$?"
+git -C "$W" grep -n 'add_test(NAME test_timestamp_calibration ' petafab -- tests/CMakeLists.txt; echo "test=$?"
+```
+
+Expected: `ancestor=1`, `metal=1` with no line before it, `test=1` with no line before it. `petafab` holds neither the Metal definition nor the test.
+
+- [ ] **Step 3: Start the rebase**
+
+The rebase runs with rerere off. Steps 4, 7 and 10 assert the exact text of each conflict, and a resolution that rerere replayed from an older joint would replace that text before the assert sees it.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+GIT_EDITOR=true git -C "$W" -c rerere.enabled=false rebase --onto petafab main calibrated-timestamps 2>&1 | grep -E '^(CONFLICT|error: could not apply)'
+git -C "$W" diff --name-only --diff-filter=U
+```
+
+Expected: the rebase stops at the first commit:
+
+```
+CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp
+CONFLICT (content): Merge conflict in tests/CMakeLists.txt
+error: could not apply 14041d3... feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)
+src/NoGraphicsAPI.cpp
+tests/CMakeLists.txt
+```
+
+If the rebase stops at another commit or names other files, run `git -C "$W" rebase --abort`, then stop and report: `petafab` or the topic moved since the Spec-base.
+
+- [ ] **Step 4: Resolve `14041d3`**
+
+`petafab` adds three `Candidate` members and `test_texture_views` at the lines where this commit adds its own; both sides stay. `petafab` grows `enabled_device_extensions` to 10 entries, and this commit adds one, so the array holds 11 (the worst case is 6 always-on or conditional entries, 1 swapchain, 3 present timing and 1 swapchain maintenance on Windows, plus the calibrated one).
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+W="$W" python3 - <<'EOF'
+import os
+import re
+from pathlib import Path
+
+BLOCK = re.compile(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S)
+
+
+def resolve(path, table):
+    p = Path(os.environ["W"], path)
+    s = p.read_text()
+    blocks = BLOCK.findall(s)
+    assert len(blocks) == len(table), f"{path}: {len(blocks)} conflict blocks, expected {len(table)}"
+    for index, ((ours, theirs), (want_ours, want_theirs, _)) in enumerate(zip(blocks, table)):
+        assert ours == want_ours, f"{path} block {index}: petafab side differs:\n{ours}"
+        assert theirs == want_theirs, f"{path} block {index}: topic side differs:\n{theirs}"
+    rows = iter(table)
+    s = BLOCK.sub(lambda match: next(rows)[2], s)
+    assert "<<<<<<<" not in s and "=======\n" not in s and ">>>>>>>" not in s
+    p.write_text(s)
+    print(f"resolved {len(table)} block(s) in {path}")
+
+
+resolve("src/NoGraphicsAPI.cpp", [
+    ("""    bool swapchain_maintenance = false;
+    bool relative_present = false;
+    bool descriptor_heap = false;
+""", """    const char* calibrated_timestamps_extension = nullptr; // Enabled when the device and host time domains are both available.
+""", """    bool swapchain_maintenance = false;
+    bool relative_present = false;
+    bool descriptor_heap = false;
+    const char* calibrated_timestamps_extension = nullptr; // Enabled when the device and host time domains are both available.
+"""),
+    ("""    const char* enabled_device_extensions[10]{};
+""", """    const char* enabled_device_extensions[8]{};
+""", """    const char* enabled_device_extensions[11]{};
+"""),
+])
+resolve("tests/CMakeLists.txt", [
+    ("""add_executable(test_texture_views texture_views_test.cpp)
+NoGraphicsAPI_disable_exceptions(test_texture_views)
+target_link_libraries(test_texture_views PRIVATE NoGraphicsAPI::NoGraphicsAPI)
+add_test(NAME test_texture_views COMMAND test_texture_views)
+set_tests_properties(test_texture_views PROPERTIES
+""", """add_executable(test_timestamp_calibration timestamp_calibration_test.cpp)
+NoGraphicsAPI_disable_exceptions(test_timestamp_calibration)
+target_link_libraries(test_timestamp_calibration PRIVATE NoGraphicsAPI::NoGraphicsAPI)
+add_test(NAME test_timestamp_calibration COMMAND test_timestamp_calibration)
+set_tests_properties(test_timestamp_calibration PROPERTIES
+""", """add_executable(test_texture_views texture_views_test.cpp)
+NoGraphicsAPI_disable_exceptions(test_texture_views)
+target_link_libraries(test_texture_views PRIVATE NoGraphicsAPI::NoGraphicsAPI)
+add_test(NAME test_texture_views COMMAND test_texture_views)
+set_tests_properties(test_texture_views PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+
+add_executable(test_timestamp_calibration timestamp_calibration_test.cpp)
+NoGraphicsAPI_disable_exceptions(test_timestamp_calibration)
+target_link_libraries(test_timestamp_calibration PRIVATE NoGraphicsAPI::NoGraphicsAPI)
+add_test(NAME test_timestamp_calibration COMMAND test_timestamp_calibration)
+set_tests_properties(test_timestamp_calibration PROPERTIES
+"""),
+])
+EOF
+grep -c '^<<<<<<< ' "$W/src/NoGraphicsAPI.cpp"
+grep -c '^<<<<<<< ' "$W/tests/CMakeLists.txt"
+```
+
+Expected: `resolved 2 block(s) in src/NoGraphicsAPI.cpp`, `resolved 1 block(s) in tests/CMakeLists.txt`, then `0` and `0`. Before this step the two counts are `2` and `1`.
+
+If an assert fails, run `git -C "$W" rebase --abort`, then stop and report the assert message.
+
+- [ ] **Step 5: Commit `14041d3` with its resolution paragraph**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+git -C "$W" add src/NoGraphicsAPI.cpp tests/CMakeLists.txt
+git -C "$W" diff --name-only --diff-filter=U; echo "unmerged-listed"
+D=$(mktemp -d /tmp/nga-petafab.XXXX)
+W="$W" D="$D" python3 - <<'EOF'
+import os
+import re
+import subprocess
+import textwrap
+from pathlib import Path
+
+original = "14041d3"
+paragraph = ("Replay onto petafab (nga-col.43.8). src/NoGraphicsAPI.cpp: petafab adds swapchain_maintenance, relative_present and "
+             "descriptor_heap to Candidate where this commit adds calibrated_timestamps_extension; both stay. petafab grows "
+             "enabled_device_extensions to 10 entries for the descriptor buffer path and the Windows present timing extensions, "
+             "and this commit adds one entry, so the array holds 11. On Windows with relative present, petafab enables "
+             "VK_KHR_calibrated_timestamps as well, so the name can appear twice; no valid usage rule of VkDeviceCreateInfo "
+             "forbids a repeated name. tests/CMakeLists.txt: petafab adds test_texture_views where this commit adds "
+             "test_timestamp_calibration; both stay.")
+message = subprocess.run(["git", "-C", os.environ["W"], "log", "-1", "--format=%B", original],
+                         check=True, capture_output=True, text=True).stdout.strip()
+paragraphs = message.split("\n\n")
+wrapped = textwrap.fill(paragraph, width=80)
+if len(paragraphs) > 1 and all(re.match(r"[A-Za-z][A-Za-z-]*: \S", line) for line in paragraphs[-1].splitlines()):
+    paragraphs.insert(len(paragraphs) - 1, wrapped)
+else:
+    paragraphs.append(wrapped)
+Path(os.environ["D"], "msg").write_text("\n\n".join(paragraphs) + "\n")
+print("\n\n".join(paragraphs))
+EOF
+git -C "$W" commit -q -F "$D/msg" --date="$(git -C "$W" log -1 --format=%aI 14041d3)"; echo "commit=$?"
+tmp-rm "$D"
+git -C "$W" log -1 --format='%s%n%ad'
+```
+
+Expected: `unmerged-listed` with no file line before it, the message printed with the new paragraph between the body and the `Co-Authored-By:` / `Claude-Session:` trailers, `commit=0`, then the subject `feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)` and the author date `Mon Oct 26 12:03:21 2026 +0200`. The pre-commit hook rejects staged conflict markers; if it fires, stop and report.
+
+- [ ] **Step 6: Continue to the second stop**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+GIT_EDITOR=true git -C "$W" -c rerere.enabled=false rebase --continue 2>&1 | grep -E '^(CONFLICT|error: could not apply)'
+git -C "$W" diff --name-only --diff-filter=U
+git -C "$W" log --oneline petafab..HEAD
+```
+
+Expected: `5463da2` and `7586088` apply with no conflict, and the rebase stops at `aa1eab4`:
+
+```
+CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp
+error: could not apply aa1eab4... refactor(vulkan): query the time domains once for the selected device, KHR only (nga-col.7)
+src/NoGraphicsAPI.cpp
+```
+
+followed by 3 commit lines with the subjects `docs(api): name no clock behind the Metal CPU timestamp (nga-col.7)`, `feat(metal): pair a GPU tick with the CPU clock through sampleTimestamps (nga-col.7)` and `feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)`. Any other stop: `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 7: Resolve `aa1eab4`**
+
+`petafab` adds `descriptor_stages` after `format_count`, where this commit adds the time-domain constants; both stay. The `Candidate` member and its assignment in `inspect_candidate` become `bool calibrated_timestamps` after `petafab`'s `descriptor_heap` lines. The time-domain query goes before `enabled_device_extensions`, which keeps 11 entries.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+W="$W" python3 - <<'EOF'
+import os
+import re
+from pathlib import Path
+
+BLOCK = re.compile(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S)
+
+
+def resolve(path, table):
+    p = Path(os.environ["W"], path)
+    s = p.read_text()
+    blocks = BLOCK.findall(s)
+    assert len(blocks) == len(table), f"{path}: {len(blocks)} conflict blocks, expected {len(table)}"
+    for index, ((ours, theirs), (want_ours, want_theirs, _)) in enumerate(zip(blocks, table)):
+        assert ours == want_ours, f"{path} block {index}: petafab side differs:\n{ours}"
+        assert theirs == want_theirs, f"{path} block {index}: topic side differs:\n{theirs}"
+    rows = iter(table)
+    s = BLOCK.sub(lambda match: next(rows)[2], s)
+    assert "<<<<<<<" not in s and "=======\n" not in s and ">>>>>>>" not in s
+    p.write_text(s)
+    print(f"resolved {len(table)} block(s) in {path}")
+
+
+TIME_DOMAIN_QUERY = """    bool calibrated_timestamps = false;
+    if (selected.calibrated_timestamps)
+    {
+        const PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR get_time_domains =
+            load_instance_proc<PFN_vkGetPhysicalDeviceCalibrateableTimeDomainsKHR>(state->instance, "vkGetPhysicalDeviceCalibrateableTimeDomainsKHR");
+        VkTimeDomainKHR domains[max_time_domains]{};
+        uint32 domain_count = max_time_domains;
+        bool device_domain = false;
+        bool host_domain = false;
+        if (get_time_domains && get_time_domains(state->physical_device, &domain_count, domains) == VK_SUCCESS)
+        {
+            for (uint32 index = 0; index < domain_count; ++index)
+            {
+                device_domain |= domains[index] == VK_TIME_DOMAIN_DEVICE_KHR;
+                host_domain |= domains[index] == host_time_domain;
+            }
+        }
+        calibrated_timestamps = device_domain && host_domain;
+    }
+"""
+DESCRIPTOR_STAGES = """constexpr VkShaderStageFlags descriptor_stages = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_TASK_BIT_EXT |
+    VK_SHADER_STAGE_MESH_BIT_EXT | VK_SHADER_STAGE_FRAGMENT_BIT | VK_SHADER_STAGE_COMPUTE_BIT;
+"""
+TIME_DOMAIN_CONSTANTS = """constexpr uint32 max_time_domains = 8; // The Vulkan specification defines four.
+#if defined(_WIN32)
+constexpr VkTimeDomainKHR host_time_domain = VK_TIME_DOMAIN_QUERY_PERFORMANCE_COUNTER_KHR;
+#else
+constexpr VkTimeDomainKHR host_time_domain = VK_TIME_DOMAIN_CLOCK_MONOTONIC_KHR;
+#endif
+constexpr VkCalibratedTimestampInfoKHR calibration_infos[2]{
+    {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = VK_TIME_DOMAIN_DEVICE_KHR},
+    {.sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = host_time_domain},
+};
+"""
+PETAFAB_ASSIGNMENTS = """    result.relative_present = features.present_timing.presentAtRelativeTime == VK_TRUE;
+    result.swapchain_maintenance = surface && features.swapchain_maintenance1.swapchainMaintenance1 == VK_TRUE;
+#if defined(NOGRAPHICSAPI_TEST_LEGACY_PRESENTATION)
+    result.swapchain_maintenance = false;
+#endif
+    result.descriptor_heap = native_heap;
+"""
+CALIBRATED_ASSIGNMENT = """    result.calibrated_timestamps = has_name({extensions, extension_count}, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+"""
+
+resolve("src/NoGraphicsAPI.cpp", [
+    (DESCRIPTOR_STAGES, TIME_DOMAIN_CONSTANTS, DESCRIPTOR_STAGES + TIME_DOMAIN_CONSTANTS),
+    ("""    bool swapchain_maintenance = false;
+    bool relative_present = false;
+    bool descriptor_heap = false;
+    const char* calibrated_timestamps_extension = nullptr; // Enabled when the device and host time domains are both available.
+""", """    bool calibrated_timestamps = false;
+""", """    bool swapchain_maintenance = false;
+    bool relative_present = false;
+    bool descriptor_heap = false;
+    bool calibrated_timestamps = false;
+"""),
+    (PETAFAB_ASSIGNMENTS, CALIBRATED_ASSIGNMENT, PETAFAB_ASSIGNMENTS + CALIBRATED_ASSIGNMENT),
+    ("""    const char* enabled_device_extensions[11]{};
+""", TIME_DOMAIN_QUERY + """    const char* enabled_device_extensions[8]{};
+""", TIME_DOMAIN_QUERY + """    const char* enabled_device_extensions[11]{};
+"""),
+])
+EOF
+grep -c 'calibrated_timestamps_extension' "$W/src/NoGraphicsAPI.cpp"
+grep -c 'const char\* enabled_device_extensions\[11\]{};' "$W/src/NoGraphicsAPI.cpp"
+grep -c 'const char\* enabled_device_extensions\[[0-9]*\]{};' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Expected: `resolved 4 block(s) in src/NoGraphicsAPI.cpp`, then `0`, `1` and `1`. Before this step: `1`, `1` and `2`. This commit removes every use of `calibrated_timestamps_extension`, and the file keeps one `enabled_device_extensions` array, of 11 entries (before, the conflict holds the `[11]` of step 4 and the `[8]` of the topic).
+
+If an assert fails, run `git -C "$W" rebase --abort`, then stop and report the assert message.
+
+- [ ] **Step 8: Commit `aa1eab4` with its resolution paragraph**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+git -C "$W" add src/NoGraphicsAPI.cpp
+git -C "$W" diff --name-only --diff-filter=U; echo "unmerged-listed"
+D=$(mktemp -d /tmp/nga-petafab.XXXX)
+W="$W" D="$D" python3 - <<'EOF'
+import os
+import re
+import subprocess
+import textwrap
+from pathlib import Path
+
+original = "aa1eab4"
+paragraph = ("Replay onto petafab (nga-col.43.8). src/NoGraphicsAPI.cpp: petafab adds descriptor_stages after format_count, "
+             "where this commit adds the time domain constants; both stay. The Candidate member and its assignment in "
+             "inspect_candidate become bool calibrated_timestamps after the swapchain_maintenance, relative_present and "
+             "descriptor_heap lines that petafab adds. The time domain query goes before enabled_device_extensions, which "
+             "keeps 11 entries on petafab.")
+message = subprocess.run(["git", "-C", os.environ["W"], "log", "-1", "--format=%B", original],
+                         check=True, capture_output=True, text=True).stdout.strip()
+paragraphs = message.split("\n\n")
+wrapped = textwrap.fill(paragraph, width=80)
+if len(paragraphs) > 1 and all(re.match(r"[A-Za-z][A-Za-z-]*: \S", line) for line in paragraphs[-1].splitlines()):
+    paragraphs.insert(len(paragraphs) - 1, wrapped)
+else:
+    paragraphs.append(wrapped)
+Path(os.environ["D"], "msg").write_text("\n\n".join(paragraphs) + "\n")
+print("\n\n".join(paragraphs))
+EOF
+git -C "$W" commit -q -F "$D/msg" --date="$(git -C "$W" log -1 --format=%aI aa1eab4)"; echo "commit=$?"
+tmp-rm "$D"
+git -C "$W" log -1 --format='%s%n%ad'
+```
+
+Expected: `unmerged-listed` with no file line before it, the message printed with the new paragraph between the body and the trailers, `commit=0`, then the subject `refactor(vulkan): query the time domains once for the selected device, KHR only (nga-col.7)` and the author date `Mon Oct 26 12:31:26 2026 +0200`.
+
+- [ ] **Step 9: Continue to the third stop**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+GIT_EDITOR=true git -C "$W" -c rerere.enabled=false rebase --continue 2>&1 | grep -E '^(CONFLICT|error: could not apply)'
+git -C "$W" diff --name-only --diff-filter=U
+```
+
+Expected:
+
+```
+CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp
+error: could not apply 7d1fc5b... refactor(vulkan): place the calibration members away from lines that other topics edit
+src/NoGraphicsAPI.cpp
+```
+
+Any other stop: `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 10: Resolve `7d1fc5b`**
+
+This commit moves the `Candidate` member and its `inspect_candidate` assignment after `texture_compression_etc2` (that part applies by itself), and moves the extension push next to the descriptor extension. The resolution removes the two old lines from after `petafab`'s `descriptor_heap` lines and puts the push after `petafab`'s descriptor heap or descriptor buffer choice.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+W="$W" python3 - <<'EOF'
+import os
+import re
+from pathlib import Path
+
+BLOCK = re.compile(r"<<<<<<< [^\n]*\n(.*?)=======\n(.*?)>>>>>>> [^\n]*\n", re.S)
+
+
+def resolve(path, table):
+    p = Path(os.environ["W"], path)
+    s = p.read_text()
+    blocks = BLOCK.findall(s)
+    assert len(blocks) == len(table), f"{path}: {len(blocks)} conflict blocks, expected {len(table)}"
+    for index, ((ours, theirs), (want_ours, want_theirs, _)) in enumerate(zip(blocks, table)):
+        assert ours == want_ours, f"{path} block {index}: petafab side differs:\n{ours}"
+        assert theirs == want_theirs, f"{path} block {index}: topic side differs:\n{theirs}"
+    rows = iter(table)
+    s = BLOCK.sub(lambda match: next(rows)[2], s)
+    assert "<<<<<<<" not in s and "=======\n" not in s and ">>>>>>>" not in s
+    p.write_text(s)
+    print(f"resolved {len(table)} block(s) in {path}")
+
+
+PETAFAB_MEMBERS = """    bool swapchain_maintenance = false;
+    bool relative_present = false;
+    bool descriptor_heap = false;
+"""
+PETAFAB_ASSIGNMENTS = """    result.relative_present = features.present_timing.presentAtRelativeTime == VK_TRUE;
+    result.swapchain_maintenance = surface && features.swapchain_maintenance1.swapchainMaintenance1 == VK_TRUE;
+#if defined(NOGRAPHICSAPI_TEST_LEGACY_PRESENTATION)
+    result.swapchain_maintenance = false;
+#endif
+    result.descriptor_heap = native_heap;
+"""
+PETAFAB_DESCRIPTOR_EXTENSION = """    enabled_device_extensions[enabled_device_extension_count++] = state->descriptor_heap
+        ? VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME : VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME;
+"""
+CALIBRATED_PUSH = """    if (calibrated_timestamps) enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+"""
+
+resolve("src/NoGraphicsAPI.cpp", [
+    (PETAFAB_MEMBERS + """    bool calibrated_timestamps = false;
+""", "", PETAFAB_MEMBERS),
+    (PETAFAB_ASSIGNMENTS + """    result.calibrated_timestamps = has_name({extensions, extension_count}, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+""", "", PETAFAB_ASSIGNMENTS),
+    (PETAFAB_DESCRIPTOR_EXTENSION, """    enabled_device_extensions[enabled_device_extension_count++] = VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME;
+""" + CALIBRATED_PUSH, PETAFAB_DESCRIPTOR_EXTENSION + CALIBRATED_PUSH),
+])
+EOF
+grep -c '^    bool calibrated_timestamps = false;' "$W/src/NoGraphicsAPI.cpp"
+grep -c 'result.calibrated_timestamps = has_name(' "$W/src/NoGraphicsAPI.cpp"
+grep -A1 -F '? VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME : VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME;' "$W/src/NoGraphicsAPI.cpp" | tail -1
+```
+
+Expected: `resolved 3 block(s) in src/NoGraphicsAPI.cpp`, then `2`, `1`, and the line `    if (calibrated_timestamps) enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;`. Before this step: `3`, `2` and `=======`. Each moved line sits both at its old place, inside the conflict, and at its new place, applied with no conflict. After: the `Candidate` member once and the local `bool calibrated_timestamps` of `create_device` once, one assignment, and the push right after the descriptor extension choice of `petafab`.
+
+If an assert fails, run `git -C "$W" rebase --abort`, then stop and report the assert message.
+
+- [ ] **Step 11: Commit `7d1fc5b` and finish the rebase**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+git -C "$W" add src/NoGraphicsAPI.cpp
+git -C "$W" diff --name-only --diff-filter=U; echo "unmerged-listed"
+D=$(mktemp -d /tmp/nga-petafab.XXXX)
+W="$W" D="$D" python3 - <<'EOF'
+import os
+import re
+import subprocess
+import textwrap
+from pathlib import Path
+
+original = "7d1fc5b"
+paragraph = ("Replay onto petafab (nga-col.43.8). src/NoGraphicsAPI.cpp: the moved Candidate member and inspect_candidate "
+             "assignment leave the lines that petafab adds after khr_swapchain_maintenance1 as petafab has them. The "
+             "calibrated extension follows the choice that petafab makes between the descriptor heap and the descriptor "
+             "buffer extension.")
+message = subprocess.run(["git", "-C", os.environ["W"], "log", "-1", "--format=%B", original],
+                         check=True, capture_output=True, text=True).stdout.strip()
+paragraphs = message.split("\n\n")
+wrapped = textwrap.fill(paragraph, width=80)
+if len(paragraphs) > 1 and all(re.match(r"[A-Za-z][A-Za-z-]*: \S", line) for line in paragraphs[-1].splitlines()):
+    paragraphs.insert(len(paragraphs) - 1, wrapped)
+else:
+    paragraphs.append(wrapped)
+Path(os.environ["D"], "msg").write_text("\n\n".join(paragraphs) + "\n")
+print("\n\n".join(paragraphs))
+EOF
+git -C "$W" commit -q -F "$D/msg" --date="$(git -C "$W" log -1 --format=%aI 7d1fc5b)"; echo "commit=$?"
+tmp-rm "$D"
+GIT_EDITOR=true git -C "$W" -c rerere.enabled=false rebase --continue 2>&1 | tail -1
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" log --oneline petafab..calibrated-timestamps
+```
+
+Expected: `unmerged-listed` with no file line before it, the message printed with the new paragraph appended (this commit has no trailers), `commit=0` (author date `Mon Oct 26 14:03:25 2026 +0200`), `Successfully rebased and updated refs/heads/calibrated-timestamps.`, `calibrated-timestamps`, and 5 lines with the subjects of step 1 in the same order.
+
+- [ ] **Step 12: Check the GREEN values and the range-diff**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+git -C "$W" merge-base --is-ancestor petafab calibrated-timestamps; echo "ancestor=$?"
+git -C "$W" grep -n 'calibrate_timestamps(' calibrated-timestamps -- src/NoGraphicsAPIMetal.mm; echo "metal=$?"
+git -C "$W" grep -n 'add_test(NAME test_timestamp_calibration ' calibrated-timestamps -- tests/CMakeLists.txt; echo "test=$?"
+git -C "$W" range-diff --no-color main..pre-petafab/calibrated-timestamps petafab..calibrated-timestamps | grep -E '^[0-9]+: '
+git -C "$W" range-diff --no-color main..pre-petafab/calibrated-timestamps petafab..calibrated-timestamps | grep -E '^    [-+][-+]'
+```
+
+Before (step 2): `ancestor=1`, `metal=1`, `test=1`, each with no line. After:
+
+```
+ancestor=0
+calibrated-timestamps:src/NoGraphicsAPIMetal.mm:1753:TimestampCalibration calibrate_timestamps(Device* device) noexcept
+metal=0
+calibrated-timestamps:tests/CMakeLists.txt:198:add_test(NAME test_timestamp_calibration COMMAND test_timestamp_calibration)
+test=0
+```
+
+then 5 pairs: `1: 14041d3 ! 1: <sha>`, `2: 5463da2 = 2: <sha>`, `3: 7586088 = 3: <sha>`, `4: aa1eab4 ! 4: <sha>`, `5: 7d1fc5b ! 5: <sha>`, and exactly these 4 changed code lines, all in pair 1:
+
+```
+    --    const char* enabled_device_extensions[7]{};
+    -+    const char* enabled_device_extensions[8]{};
+    +-    const char* enabled_device_extensions[10]{};
+    ++    const char* enabled_device_extensions[11]{};
+```
+
+Pairs 4 and 5 differ only in the commit message and in diff context lines. Any other changed `+` or `-` code line means a resolution changed the fix itself: stop and report.
+
+- [ ] **Step 13: Compare the whole topic diff with the old one**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+diff <(git -C "$W" diff main pre-petafab/calibrated-timestamps | grep '^[-+]' | grep -v '^+++\|^---') \
+     <(git -C "$W" diff petafab calibrated-timestamps | grep '^[-+]' | grep -v '^+++\|^---'); echo "diff=$?"
+git -C "$W" diff --stat petafab calibrated-timestamps | tail -1
+```
+
+Expected:
+
+```
+32c32
+< -    const char* enabled_device_extensions[7]{};
+---
+> -    const char* enabled_device_extensions[10]{};
+52c52
+< +    const char* enabled_device_extensions[8]{};
+---
+> +    const char* enabled_device_extensions[11]{};
+diff=1
+ 8 files changed, 191 insertions(+), 1 deletion(-)
+```
+
+The two topic diffs add and remove the same lines except the array size. Before step 3, the right-hand side was `git diff petafab` of the old topic, thousands of lines that undo `petafab`.
+
+- [ ] **Step 14: Build and run the two tests**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+B=$(mktemp -d /tmp/nga-petafab.XXXX)
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_timestamp_calibration test_api > "$B/dbg.build" 2>&1; echo build=$?
+grep -E ': warning: ' "$B/dbg.build"
+ctest --test-dir "$B/dbg" -R '^test_(timestamp_calibration|api)$' --timeout 120 --output-on-failure > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'Test +#|tests passed|Failed|\*\*\*' "$B/dbg.ctest"
+"$B/dbg/tests/test_timestamp_calibration" | tail -1
+tmp-rm "$B"
+```
+
+Expected: `cfg=ok`, `build=0`, exactly one warning line, `<W>/src/NoGraphicsAPI.cpp:<line>:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]` on `petafab`'s transfer-queue mask (`flags & ~(VK_QUEUE_TRANSFER_BIT | ...)`), which the `clang-warnings` topic fixes and this topic does not touch. Then `ctest=0`, the two lines `test_api ... Passed` and `test_timestamp_calibration ... Passed`, `100% tests passed, 0 tests failed out of 2`, and `Timestamp calibration: 0 failures`. Before (step 2): `petafab` holds no `test_timestamp_calibration`, so `ctest -R` there selects only `test_api`.
+
+A `***Skipped` line for `test_timestamp_calibration`, or a last line that starts with `SKIP:`, means that the test exited 77: no device, or the GPU here reports `DeviceCaps::calibrated_timestamps` false. That is not a pass: stop and report it.
+
+- [ ] **Step 15: Record**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+D=$(mktemp -d /tmp/nga-petafab.XXXX)
+{
+    echo "Task 8 replay of calibrated-timestamps onto petafab $(git -C "$W" rev-parse --short petafab)."
+    echo "New tip: $(git -C "$W" rev-parse calibrated-timestamps). Old tip: pre-petafab/calibrated-timestamps $(git -C "$W" rev-parse --short pre-petafab/calibrated-timestamps)."
+    echo "No commit dropped: petafab enables VK_KHR_calibrated_timestamps only for Windows present timing and has no calibrate_timestamps."
+    echo "Metal: 5463da2 (feat(metal) sampleTimestamps) and 7586088 (docs) applied unchanged, range-diff '='. The Metal definition of calibrate_timestamps was not adapted and was not compiled (no Mac here)."
+    echo "Resolutions: 14041d3, aa1eab4 and 7d1fc5b, each named in its commit message. enabled_device_extensions holds 11 (petafab 10 plus 1)."
+    echo "Known: on Windows with presentation and relative present, VK_KHR_calibrated_timestamps is in ppEnabledExtensionNames twice (petafab's present-timing push and the topic's). No VkDeviceCreateInfo VUID forbids it; not compiled or run here."
+    echo "range-diff main..pre-petafab/calibrated-timestamps petafab..calibrated-timestamps:"
+    git -C "$W" range-diff --no-color main..pre-petafab/calibrated-timestamps petafab..calibrated-timestamps
+} > "$D/note"
+bd note nga-col.43.8 --file "$D/note"; echo "note=$?"
+tmp-rm "$D"
+git -C "$W" status --porcelain
+```
+
+Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a second `bd note nga-col.43.8 "<the lines>"` call. No commit: the rebase wrote the commits.
 
 ---
 
