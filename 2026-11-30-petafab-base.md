@@ -38,7 +38,7 @@ No `Suite:` is declared. The repository has no test runner. Each task builds and
 
 ## Global Constraints
 
-- The adaptation rule of `CLAUDE.md`: when a replay conflicts, keep `petafab`'s API and edit the patch to match. Never put back an API, a field, a file or a signature that `petafab` removed. Named cases: `DeviceCaps::storage_input_output16`, `examples/NoGraphicsAPI_slang.cmake`.
+- The adaptation rule of `CLAUDE.md`: when a replay conflicts, keep `petafab`'s API and edit the patch to match. Never put back an API, a field, a file or a signature that `petafab` removed. Named case: `examples/NoGraphicsAPI_slang.cmake`. `petafab` keeps `DeviceCaps::storage_input_output16` (amended 2026-12-01, owner decision).
 - Drop a topic commit that `petafab` already covers. A dropped commit has no commit of its own: record each drop with its reason in the bd task notes. Task 13 copies every drop into the message of the `integration` merge of that topic, or, for a topic that came out empty, into the message of its `CLAUDE.md` commit, so that git history keeps it.
 - Commit messages during a replay. A commit that replays with no conflict keeps its original message. At a commit where the rebase stops on a conflict, resolve it, `git add` the files, and run `git commit -F <file>` with the original message plus one paragraph that names each resolved file and the reason. Then run `GIT_EDITOR=true git rebase --continue`, which goes on to the next commit. The bead id at the end of the subject applies to new commits only: a fix commit that a task adds on top of the replayed topic, a merge commit and a `CLAUDE.md` commit. A replayed commit keeps its original subject.
 - Fix the replay, add no feature. A task does not extend a topic to cover a new `petafab` feature (Non-goals of the spec). A gap that it finds becomes a bead under nga-col.
@@ -51,6 +51,7 @@ No `Suite:` is declared. The repository has no test runner. Each task builds and
 - `.git/hooks/pre-commit` rejects staged conflict markers. Never pass `--no-verify`.
 - Build flags of every scratch build: `-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi"`. A scratch build directory comes from `mktemp -d /tmp/nga-petafab.XXXX` and is removed with `tmp-rm` at the end of the task.
 - A build with `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON` adds `-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src`. When that directory is missing, first run `git clone -q --depth 1 --branch v1.93.0-docking https://github.com/ocornut/imgui.git /tmp/imgui-ref/src` and check that `git -C /tmp/imgui-ref/src rev-parse HEAD` prints `b916186e66aa3c02b72c6ca17455516512ed8049`.
+- Inherited failure (bug nga-col.45, amended 2026-12-01, owner decision): on `petafab`, `test_startup_failures` fails 2 checks, `available and optional extensions are omitted from the diagnostic` and `all missing required extensions are listed`, because its stub extensions have `specVersion` 0. A topic task that runs `test_startup_failures` passes when its only `FAIL:` lines are these 2. The topic `upstream-test-fixes` (Task 14) fixes them, and Task 13's gate passes without this exception.
 - The upstream test `test_command_context` is a known flake ("Timestamp readback failed in batch 3"). One failure of it alone is not a finding. Record it in the bd task notes.
 - AGENTS.md rules apply to every line of C++ that a resolution writes: no C++ standard library headers, our own integer types, no `auto` for locals, designated initializers, no lambdas, 160-column lines, `Span`/`ByteSpan`/`GpuRange` by value.
 - Commit messages: conventional commits, with the bead id of the task at the end of the subject. End with the attribution lines that the session carries.
@@ -265,7 +266,7 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 
 **Acceptance criteria:**
 - `git merge-base --is-ancestor petafab device-lost` exits 0. `git range-diff main..pre-petafab/device-lost petafab..device-lost` is in the bd task notes, with the reason for each changed or dropped commit.
-- In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes.
+- In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 - The topic diff `git diff petafab device-lost` holds no `storage_input_output16` and no file `examples/NoGraphicsAPI_slang.cmake`.
 - Where `petafab`'s startup reporting (`1d734a6`) already reports a case that a topic commit added, that commit is dropped or narrowed, with the reason recorded.
 
@@ -293,7 +294,7 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 
 **Acceptance criteria:**
 - `git merge-base --is-ancestor petafab linux-wsi` exits 0. The range-diff against `pre-petafab/linux-wsi` is in the bd task notes, with the reason for each changed or dropped commit.
-- In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes, `test_startup_failures_present` and `test_startup_failures_validation_forwarding` included.
+- In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes, `test_startup_failures_present` and `test_startup_failures_validation_forwarding` included. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 - Each topic commit is compared with `petafab`'s startup reporting (`1d734a6`) and vsync (`8b810da`). A commit that they make redundant is dropped, with its reason recorded. Where the Linux surface path does not honor `DeviceDesc::vsync`, the task files a bead under nga-col and adds no code for it.
 - The topic diff holds no `storage_input_output16` and no file `examples/NoGraphicsAPI_slang.cmake`.
 
@@ -319,11 +320,11 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 **Status:** tapered — specify at dispatch
 **Spec-base:** —
 
-**Deliverable:** The branch `pr/16-fixes` holds the PR #16 code commits and the local fixes on top of `petafab`, with every use of `storage_input_output16` removed, `examples/device_info/device_info.cpp` included.
+**Deliverable:** The branch `pr/16-fixes` holds the PR #16 code commits and the local fixes on top of `petafab`. Each use of `storage_input_output16` reads `petafab`'s `DeviceCaps` field (amended 2026-12-01, owner decision: `petafab` keeps the field).
 
 **Acceptance criteria:**
 - `git merge-base --is-ancestor petafab pr/16-fixes` exits 0. The range-diff against `pre-petafab/pr/16-fixes` is in the bd task notes.
-- `git grep -n storage_input_output16 pr/16-fixes` prints nothing. Before (on `pre-petafab/pr/16-fixes`): at least the lines in `include/NoGraphicsAPI/NoGraphicsAPI.hpp`, `tests/api_test.cpp` and `examples/device_info/device_info.cpp`.
+- `git diff petafab pr/16-fixes` declares no `storage_input_output16` field. Each of its `storage_input_output16` lines uses `petafab`'s `DeviceCaps::storage_input_output16`, such as the print in `examples/device_info/device_info.cpp`.
 - The device diagnostics report no capability that `petafab` removed.
 - In a Debug build of the topic, `ctest -R '^test_(device_info|device_info_format|api)$'` passes.
 - An examples build of the topic compiles `examples/device_info/device_info.cpp`.
@@ -663,7 +664,7 @@ Expected: `clean`, and no status lines.
 **Acceptance criteria:**
 - `git merge-base --is-ancestor petafab surface-formats` exits 0. The range-diff against `pre-petafab/surface-formats` is in the bd task notes.
 - `petafab`'s swapchain setup, with `set_swapchain_format` and `set_swapchain_vsync`, queries the surface formats once, or the topic makes it do so. A short driver list does not fail the setup.
-- In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes.
+- In a Debug build of the topic, `ctest -R '^test_startup_failures'` passes. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 - When `petafab` already covers every commit of the topic, the branch equals `petafab`, the bd task notes say so, and Task 13 records the empty topic in the `CLAUDE.md` table.
 
 **Files (expected):**
@@ -1319,7 +1320,7 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 - `linux-wsi` and `device-lost` are both ancestors of `presentation-device-lost`, and `pre-petafab/linux-wsi` is not.
 - The own commits are `git rev-list --reverse --no-merges pre-petafab/presentation-device-lost --not pre-petafab/linux-wsi pre-petafab/device-lost` (2 commits on 2026-11-30). Each is replayed or dropped with its reason in the bd task notes.
 - `git rerere status` prints nothing after the merge, and each file that rerere resolved passed the rerere check of the Global Constraints.
-- In a Debug build, `ctest -R '^test_startup_failures'` passes.
+- In a Debug build, `ctest -R '^test_startup_failures'` passes. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 
 **Files (expected):**
 - Modify: `src/NoGraphicsAPI.cpp`
@@ -1347,7 +1348,7 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 - `linux-wsi` and `pr/16-fixes` are both ancestors of `presentation-pr/16`, and neither `pre-petafab/linux-wsi` nor `pre-petafab/pr/16-fixes` is.
 - The own commits are `git rev-list --reverse --no-merges pre-petafab/presentation-pr/16 --not pre-petafab/linux-wsi pre-petafab/pr/16-fixes` (2 commits on 2026-11-30). Each is replayed or dropped with its reason in the bd task notes.
 - `git rerere status` prints nothing after the merge, and each file that rerere resolved passed the rerere check of the Global Constraints. The file that holds the joint `present_case` (nga-col.33) is checked against the merge message of `65cf2ad`, whether or not rerere touched it.
-- In a Debug build, `ctest -R '^test_(startup_failures|device_info)'` passes, `test_startup_failures_present_ext_swapchain_maintenance1` included.
+- In a Debug build, `ctest -R '^test_(startup_failures|device_info)'` passes, `test_startup_failures_present_ext_swapchain_maintenance1` included. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 
 **Files (expected):**
 - Modify: `src/NoGraphicsAPI.cpp`
@@ -1379,7 +1380,7 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 - The own commits are `git rev-list --reverse --no-merges pre-petafab/presentation-imgui --not pre-petafab/linux-wsi pre-petafab/imgui-backend` (4 commits on 2026-11-30). Each is replayed or dropped with its reason in the bd task notes.
 - `git ls-tree presentation-imgui examples/NoGraphicsAPI_slang.cmake` prints nothing.
 - `git rerere status` prints nothing after the merge, and each file that rerere resolved passed the rerere check of the Global Constraints.
-- With `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON`, `ctest -R '^test_(imgui_|startup_failures)'` passes, and an examples build compiles the target `example_imgui`.
+- With `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON`, `ctest -R '^test_(imgui_|startup_failures)'` passes, and an examples build compiles the target `example_imgui`. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 
 **Files (expected):**
 - Modify: `examples/CMakeLists.txt`
@@ -1405,13 +1406,13 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 **Deliverable:** `integration` is `petafab` plus `--no-ff` merges of the replayed topics in the sync order (a topic that came out empty in its task gets no merge), plus the `CLAUDE.md` commits, and `CLAUDE.md` names `petafab` as the base of the queue. The gate passes.
 
 **Acceptance criteria:**
-- The first parent chain of `integration` starts at `petafab`. `git log --reverse --first-parent --oneline petafab..integration` lists merges in this order: `device-lost`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `imgui-backend`, `presentation-device-lost`, `presentation-pr/16`, `presentation-imgui`, then the `CLAUDE.md` commits. A topic whose branch equals `petafab` (its task notes say so) is left out of the merges.
+- The first parent chain of `integration` starts at `petafab`. `git log --reverse --first-parent --oneline petafab..integration` lists merges in this order: `upstream-test-fixes`, `device-lost`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `imgui-backend`, `presentation-device-lost`, `presentation-pr/16`, `presentation-imgui`, then the `CLAUDE.md` commits. A topic whose branch equals `petafab` (its task notes say so) is left out of the merges.
 - `CLAUDE.md` is carried over in one commit with its content at `pins/integration-<sha>`, and the edits of this plan come in a later commit.
 - `git rerere status` printed nothing after each merge, and each file that rerere resolved passed the rerere check of the Global Constraints. A merge conflict was resolved on its topic, and the merge was repeated.
 - The message of each topic merge lists each commit that the replay of that topic dropped, with its reason, from the bd notes of the topic's task. For a topic that came out empty, the `CLAUDE.md` commit message lists its drops, and its row in the `CLAUDE.md` table says that `petafab` covers it.
-- `CLAUDE.md` has a row for `petafab` ("Mirror of `upstream/petafab`. Base of the queue. Fast-forward only. No fork commits."), each "onto `main`" of the table and the rules reads "onto `petafab`", a new topic starts from `petafab`, the branch check reads `git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'`, and the sync step 1 fast-forwards both `main` and `petafab` and stops on a non-fast-forward of `petafab`. Step 3 replays onto `petafab`, and step 4 replaces `integration` with `petafab`. The sync section says that the base can move back to `main` once `upstream/main` contains the `petafab` tip. The gate section names `petafab` wherever it names the base.
+- `CLAUDE.md` has a row for `petafab` ("Mirror of `upstream/petafab`. Base of the queue. Fast-forward only. No fork commits."), each "onto `main`" of the table and the rules reads "onto `petafab`", a new topic starts from `petafab`, the branch check reads `git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'`, and the sync step 1 fast-forwards both `main` and `petafab` and stops on a non-fast-forward of `petafab`. Step 3 replays onto `petafab`, and step 4 replaces `integration` with `petafab`. The sync section says that the base can move back to `main` once `upstream/main` contains the `petafab` tip. The gate section names `petafab` wherever it names the base. The table has a row for `upstream-test-fixes` ("Fixes of upstream tests that fail on `petafab` (nga-col.45)", on a sync: replay its commits onto `petafab`, drop a commit that upstream has fixed), and the sync order of step 3 starts with it.
 - The branch check prints nothing.
-- `git diff petafab integration` holds no `storage_input_output16` and no `examples/NoGraphicsAPI_slang.cmake`.
+- `git diff petafab integration` declares no `storage_input_output16` field and holds no `examples/NoGraphicsAPI_slang.cmake`.
 - The gate of `CLAUDE.md` passes: `suite=0`, `release=0`, and the only `FAILED:` line names `example_window_win32.cpp.o`. If the examples step fails in another file, that is a gate failure: fix it on its topic, or record the new exception in `CLAUDE.md` with its reason and ask the owner.
 - `git status --porcelain` in the main checkout prints nothing at the end.
 
@@ -1419,13 +1420,42 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 - Modify: `CLAUDE.md`
 
 **Interfaces:**
-- Consumes: branch `petafab` and tag `pins/integration-<sha>` (Task 1 Produces). The 11 replayed topic branches (Tasks 2 to 12 Produce).
+- Consumes: branch `petafab` and tag `pins/integration-<sha>` (Task 1 Produces). The 11 replayed topic branches (Tasks 2 to 12 Produce). Branch `upstream-test-fixes` (Task 14 Produces).
 - Produces: branch `integration` based on `petafab`, ready for the owner's push decision.
 
 **Assumptions:**
 - A1: the main checkout is clean (source: Task 1 step 1).
 - A2: `CLAUDE.md` exists on no topic and not on `petafab` (source: `git cat-file -e <branch>:CLAUDE.md`, 2026-11-30).
 - A3: `git reset --hard` is denied on this host. `git switch -C integration petafab` in the main checkout moves the branch.
+
+---
+
+### Task 14: New topic `upstream-test-fixes` with the `test_startup_failures` stub fix (nga-col.45)
+
+Added 2026-12-01 by owner decision. It runs before Task 13, which merges it first.
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** A branch `upstream-test-fixes` from `petafab` holds one commit that gives each extension that the stub `enumerate_extensions` of `tests/startup_failures_test.cpp` injects a `specVersion` of 1, so that `test_startup_failures` passes on it.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab upstream-test-fixes` exits 0, and `git rev-list --count petafab..upstream-test-fixes` prints 1.
+- `git diff --name-only petafab upstream-test-fixes` prints only `tests/startup_failures_test.cpp`. `src/NoGraphicsAPI.cpp` and its `has_name` stay as `petafab` has them.
+- In a Debug build of the branch, `ctest -R '^test_startup_failures$'` passes. Before (on `petafab`): it fails with the 2 checks of nga-col.45.
+- The worktree `.worktrees/upstream-test-fixes` holds the branch, with its own compile database (`CLAUDE.md`, "clangd").
+- The notes of bug nga-col.45 name the commit sha.
+
+**Files (expected):**
+- Modify: `tests/startup_failures_test.cpp`
+
+**Interfaces:**
+- Consumes: branch `petafab` (source: Task 1 Produces).
+- Produces: branch `upstream-test-fixes` based on `petafab`, one commit with a subject that ends with `(nga-col.45)`.
+
+**Assumptions:**
+- A1: on `petafab`, `enumerate_extensions` writes `values[index] = {};`, and `has_name` requires `specVersion >= minimum_revision` with default 1 since `772f063` (source: `git show petafab:tests/startup_failures_test.cpp`, `git show petafab:src/NoGraphicsAPI.cpp`, 2026-12-01).
+- A2: no branch `upstream-test-fixes` and no worktree `.worktrees/upstream-test-fixes` exist (source: `git branch`, 2026-12-01).
 
 ---
 

@@ -42,7 +42,7 @@ Value: torus-engine gets the upstream features before they reach `main`. The swi
 ## Anti-goals
 
 - A fork commit on `petafab` or `main`.
-- A resolution that puts back an API that `petafab` removed, such as `DeviceCaps::storage_input_output16` or `examples/NoGraphicsAPI_slang.cmake`.
+- A resolution that puts back an API that `petafab` removed, such as `examples/NoGraphicsAPI_slang.cmake`.
 - A resolution that exists only on `integration` (see nga-col.33).
 
 ## Approaches
@@ -84,7 +84,8 @@ Value: torus-engine gets the upstream features before they reach `main`. The swi
 - `petafab` API changes that touch fork topics or the consumers:
   - `DeviceCaps::root_alignment`. Vulkan roots align to `minUniformBufferOffsetAlignment`, not 16 (`d6e671b`). `BumpAllocator` gains
     `allocate_root()` and a `root_alignment` argument with default 256.
-  - `DeviceCaps::storage_input_output16` is removed (`e71b805`, `8a6e30a`).
+  - `DeviceCaps::storage_input_output16` stays. `e71b805` only adds a comment to it and adds `storage_push_constant16`. (Corrected
+    2026-12-01: an earlier version of this spec said that the field is removed.)
   - `examples/NoGraphicsAPI_slang.cmake` is deleted (`2075d4a`). `NoGraphicsAPI_compile_slang` moves to `cmake/NoGraphicsAPIShaders.cmake`, which
     still finds `NOGRAPHICSAPI_SLANGC` and `NOGRAPHICSAPI_SPIRV_VAL`. It runs the compiler through a script that packages the Vulkan shader variants
     into one `.shader` file: native descriptor-heap SPIR-V plus descriptor-buffer SPIR-V. PSO creation still accepts raw SPIR-V on a device with a
@@ -145,7 +146,7 @@ This is the "Upstream sync" procedure with `petafab` as the new base:
   names it. `tools/write_imgui_spirv.py` and `tools/check_root_layouts.py` do not change. This narrows nga-col.21 (spec `2026-10-28-imgui-followups.md`
   item 4): the flag file stays the one source for the fork's tools, the fork's own shader rules and the consumers, but upstream's
   `NoGraphicsAPI_compile_slang` uses upstream's flags. A difference between the two flag sets is recorded in the topic commit message.
-- `pr/16-fixes`: every use of `storage_input_output16` goes, also in `examples/device_info/device_info.cpp`, which this topic holds. The PR
+- `pr/16-fixes`: each use of `storage_input_output16` reads `petafab`'s field, also in `examples/device_info/device_info.cpp`, which this topic holds. The PR
   diagnostics must not report a capability that `petafab` removed.
 - `linux-wsi`, `device-lost`, `surface-formats`: compare with `1d734a6` startup reporting and `8b810da` vsync. A topic commit that `petafab` makes
   redundant is dropped.
