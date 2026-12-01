@@ -49,6 +49,8 @@ uint32 failures = 0, reports = 0;
 bool reported_fatal = false;
 char diagnostic[2048]{};
 uint32 instance_layers = 0;
+bool hide_khr_swapchain_maintenance1 = false;
+uint32 hidden_extensions = 0;
 char instance_extension_names[16][VK_MAX_EXTENSION_NAME_SIZE]{};
 uint32 instance_extension_count = 0;
 
@@ -70,13 +72,18 @@ VkResult VKAPI_CALL test_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p
     if (advertised_device_extensions.data && (!reject_first_device_only || device_extension_queries++ == 0))
         return enumerate_extensions(advertised_device_extensions, count, values);
     const VkResult result = vkEnumerateDeviceExtensionProperties(physical, layer, count, values);
-    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit) && values && result == VK_SUCCESS)
+    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit || hide_khr_swapchain_maintenance1) && values && result == VK_SUCCESS)
     {
         uint32 written = 0;
         for (uint32 index = 0; index < *count; ++index)
         {
             if (hide_address_commands && !strcmp(values[index].extensionName, VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME)) continue;
             if ((force_descriptor_buffer || descriptor_layout_limit) && !strcmp(values[index].extensionName, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME)) continue;
+            if (hide_khr_swapchain_maintenance1 && !strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+            {
+                ++hidden_extensions;
+                continue;
+            }
             values[written++] = values[index];
         }
         *count = written;
@@ -1065,6 +1072,7 @@ bool present_frames(const char* name, const char* const* extensions, VkSurfaceKH
     check(extent.x == window.extent.x && extent.y == window.extent.y, "get_drawable_extent returns the window extent");
     check(fixed_extent ? window.extent_calls == 0 : window.extent_calls != 0, "drawable_extent is asked only when the surface has no fixed extent");
     check(reports == 0, "presentation reports no diagnostic");
+    check(gpu::get_device_caps(device).swapchain_maintenance1, "caps report swapchain_maintenance1 on a presentation device");
     gpu::wait_idle(device);
     gpu::destroy_timeline_semaphore(timeline);
     gpu::destroy_command_pool(pool);
@@ -1126,6 +1134,7 @@ int present_case(const char* only) noexcept
         printf("SKIP: no GPU presents to a headless, Wayland or X11 surface.\n");
         return 77;
     }
+    if (hide_khr_swapchain_maintenance1) check(hidden_extensions != 0, "the KHR swapchain_maintenance1 name is hidden from the device");
     return failures ? 1 : 0;
 }
 
@@ -1262,6 +1271,11 @@ DWORD WINAPI callback_thread(void*) noexcept
 int main(int argc, char** argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--present")) return present_case(nullptr);
+    if (argc == 2 && !strcmp(argv[1], "--present-ext-swapchain-maintenance1"))
+    {
+        hide_khr_swapchain_maintenance1 = true;
+        return present_case(nullptr);
+    }
     if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
     if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--device-lost")) return device_lost_case(argv[2], argc == 4 ? argv[3] : nullptr);
     gpu::set_error_callback(receive_error);
