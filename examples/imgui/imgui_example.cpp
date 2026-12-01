@@ -118,7 +118,7 @@ int main()
         const uint32 slot = uint32(frame % frames_in_flight);
         if (frame >= frames_in_flight) gpu::wait_timeline({.semaphore = timeline, .value = frame + 1 - frames_in_flight});
         gpu::reset_command_pool(pools[slot]);
-        gpu::BumpAllocator bump(staging[slot].range);
+        gpu::BumpAllocator bump(staging[slot].range, gpu::get_device_caps(device).root_alignment);
         gpu::CommandBuffer* commands = gpu::begin_commands(pools[slot]);
         const gpu::SwapchainFrame swapchain = gpu::acquire(commands);
         if (!swapchain.render_view) continue;
