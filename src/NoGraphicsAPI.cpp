@@ -37,7 +37,9 @@ thread_local ErrorCallback error_callback = nullptr;
 
 constexpr uint32 max_device_extensions = 512;
 constexpr uint32 max_instance_extensions = 256;
+#if !defined(NDEBUG)
 constexpr uint32 max_instance_layers = 64;
+#endif
 constexpr uint32 max_physical_devices = 32;
 constexpr uint32 max_queue_families = 64;
 constexpr uint32 queue_type_count = 3; // General, compute-only, copy-only.
@@ -374,7 +376,7 @@ constexpr uint32 known_texture_usage_bits =
     static_cast<uint32>(TextureUsage::transfer_source) |
     static_cast<uint32>(TextureUsage::transfer_destination);
 
-bool has_valid_texture_usage_bits(TextureUsage usage) noexcept
+[[maybe_unused]] bool has_valid_texture_usage_bits(TextureUsage usage) noexcept
 {
     const uint32 bits = static_cast<uint32>(usage);
     return bits != 0 && (bits & ~known_texture_usage_bits) == 0;
@@ -1799,7 +1801,7 @@ Error inspect_candidate(VkPhysicalDevice physical_device, VkSurfaceKHR surface, 
             type = 1;
         }
         else if ((flags & VK_QUEUE_TRANSFER_BIT) &&
-                 !(flags & ~(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT)))
+                 !(flags & (VkQueueFlags)~(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT)))
         {
             type = 2;
         }
