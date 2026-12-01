@@ -104,7 +104,7 @@ void run_frame(Fixture& fixture) noexcept
 {
     new_frame();
     ImGui::Render();
-    gpu::BumpAllocator bump(fixture.staging.range);
+    gpu::BumpAllocator bump(fixture.staging.range, gpu::get_device_caps(fixture.device).root_alignment);
     gpu::reset_command_pool(fixture.pool);
     gpu::CommandBuffer* commands = gpu::begin_commands(fixture.pool);
     ImGui_ImplNoGraphicsAPI_UpdateTextures(ImGui::GetDrawData(), commands, bump);
@@ -269,7 +269,7 @@ uint64 render_frame(Fixture& fixture, RenderTarget& target, bool read_back) noex
 {
     ImGui::Render();
     ImDrawData* draw_data = ImGui::GetDrawData();
-    gpu::BumpAllocator bump(fixture.staging.range);
+    gpu::BumpAllocator bump(fixture.staging.range, gpu::get_device_caps(fixture.device).root_alignment);
     gpu::reset_command_pool(fixture.pool);
     gpu::CommandBuffer* commands = gpu::begin_commands(fixture.pool);
     frame_commands = commands;
@@ -785,7 +785,7 @@ int test_record_time(gpu::Device* device, const char*) noexcept
             ImGui::End();
             ImGui::Render();
             ImDrawData* draw_data = ImGui::GetDrawData();
-            gpu::BumpAllocator bump(fixture.staging.range);
+            gpu::BumpAllocator bump(fixture.staging.range, gpu::get_device_caps(fixture.device).root_alignment);
             gpu::reset_command_pool(fixture.pool);
             commands = gpu::begin_commands(fixture.pool);
             const double update_start = seconds_now();
