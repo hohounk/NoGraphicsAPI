@@ -1,3 +1,5 @@
+include(${PROJECT_SOURCE_DIR}/cmake/NoGraphicsAPI_slang_flags.cmake)
+
 function(NoGraphicsAPI_add_example target)
     add_executable(${target} ${ARGN})
     foreach(source IN LISTS ARGN)
