@@ -128,8 +128,9 @@ class FlagsFileTest(unittest.TestCase):
         # The list names are dictionary keys, and the Metal runs of check_root_layouts.py pass -target with their own value.
         flags = write_imgui_spirv.read_flags(write_imgui_spirv.FLAGS)
         words = {word for values in flags.values() for word in values} - flags.keys() - {"-target"}
+        # compile_shader.py is upstream's shader packager, which keeps upstream's flags.
         for path in sorted(Path(__file__).resolve().parent.glob("*.py")):
-            if path == Path(__file__).resolve():
+            if path == Path(__file__).resolve() or path.name == "compile_shader.py":
                 continue
             literals = set(re.findall(r"\"([^\"\n]*)\"|'([^'\n]*)'", path.read_text()))
             copies = sorted(words & {literal for pair in literals for literal in pair})

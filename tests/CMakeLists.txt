@@ -1,3 +1,5 @@
+include(${PROJECT_SOURCE_DIR}/cmake/NoGraphicsAPI_slang_flags.cmake)
+
 find_package(Threads REQUIRED)
 
 add_executable(test_shader_package shader_package_test.cpp)

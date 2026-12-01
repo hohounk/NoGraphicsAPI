@@ -28,7 +28,7 @@ VERSION_PREFIX = "// slangc "
 
 def read_flags(path: Path) -> dict[str, list[str]]:
     flags = {}
-    # shlex splits as separate_arguments(UNIX_COMMAND) of NoGraphicsAPI_slang.cmake does.
+    # shlex splits as separate_arguments(UNIX_COMMAND) of cmake/NoGraphicsAPI_slang_flags.cmake does.
     for line in path.read_text().splitlines():
         words = shlex.split(line, comments=True)
         if words:
