@@ -41,16 +41,17 @@ A frame that you build but do not submit can thus destroy a texture that an earl
 ## Bump allocator budget
 
 Both record calls take their bytes from your [`gpu::BumpAllocator`](../utility/include/NoGraphicsAPIUtility/bump_allocator.hpp).
+Construct it with `gpu::get_device_caps(device).root_alignment`: `RenderDrawData` allocates each root with `allocate_root`.
 Do not reset or reuse that memory until the GPU completes the frame.
 
 | Call | Bytes |
 | --- | --- |
 | `UpdateTextures` | `width * height * 4` for each new texture, and the bytes of each texture update |
-| `RenderDrawData` | `TotalVtxCount * 20` of vertices, `TotalIdxCount * sizeof(ImDrawIdx)` of indices, and 40 for each root |
+| `RenderDrawData` | `TotalVtxCount * 20` of vertices, `TotalIdxCount * sizeof(ImDrawIdx)` of indices, and 40 for each root plus its padding |
 
 A texture update costs `UpdateRect.w * UpdateRect.h * 4` when the sum of the areas of its rects is at least half the area of `UpdateRect`,
 and `w * h * 4` for each rect otherwise.
-Each allocation rounds up to 16 bytes. The largest single need is a new font atlas.
+Each allocation rounds up to 16 bytes, and each root starts at a multiple of `root_alignment`. The largest single need is a new font atlas.
 When ImGui grows the atlas, it asks for a new texture of the larger size.
 An allocation that does not fit is a programmer error, and the backend asserts.
 

@@ -350,7 +350,7 @@ void ImGui_ImplNoGraphicsAPI_RenderDrawData(ImDrawData* draw_data, gpu::CommandB
             ImGuiNgaVertex* command_vertices = vertices.gpu + vertex_base + command.VtxOffset;
             if (texture != root_texture || command_vertices != root_vertices || data->sampler != root_sampler)
             {
-                const gpu::GpuCpuRange<ImGuiNgaRoot> allocation = bump.allocate<ImGuiNgaRoot>();
+                const gpu::GpuCpuRange<ImGuiNgaRoot> allocation = bump.allocate_root<ImGuiNgaRoot>();
                 assert(allocation.size && "the bump allocator has no room for a root");
                 *allocation.cpu = {
                     .vertices = command_vertices, .texture = texture, .srgb = data->srgb, .sampler = data->sampler, .scale = scale, .translate = translate};
