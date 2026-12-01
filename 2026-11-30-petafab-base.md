@@ -3696,8 +3696,8 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 
 ### Task 10: Recreate `presentation-device-lost` on the replayed parents
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** bfdbad3d86f4e933e35f69b678be61caebb11c5b
 
 **Deliverable:** The branch `presentation-device-lost` is a merge of the replayed `linux-wsi` and `device-lost`, plus its own commits replayed on top.
 
@@ -3707,10 +3707,10 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 - `git rerere status` prints nothing after the merge, and each file that rerere resolved passed the rerere check of the Global Constraints.
 - In a Debug build, `ctest -R '^test_startup_failures'` passes. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `tests/startup_failures_test.cpp`
-- Modify: `docs/vulkan-support.md`
+**Files:**
+- Modify: `tests/CMakeLists.txt` (through the merge of `device-lost`, conflict; `89358e0` and `c8f0ce8` apply with no conflict)
+- Modify: `tests/startup_failures_test.cpp` (through the merge of `device-lost`, 3 conflict blocks; conflict in `89358e0`; `c8f0ce8` applies with no conflict)
+- Modify: `src/NoGraphicsAPI.cpp` (through the merge of `device-lost`, no conflict)
 
 **Interfaces:**
 - Consumes: branches `linux-wsi` (Task 4 Produces) and `device-lost` (Task 3 Produces). Tag `pre-petafab/presentation-device-lost` (Task 1 Produces).
@@ -3719,6 +3719,473 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 **Assumptions:**
 - A1: the worktree `.worktrees/presentation-device-lost` holds the branch (source: `git worktree list`, 2026-11-30).
 - A2: the branch was built as a merge of `device-lost` into a `linux-wsi` base (source: `git log --merges`, first merge `0f7bbcd merge: device-lost into presentation-device-lost`).
+- A3: from `linux-wsi` `bfdbad3`, `git merge --no-ff device-lost` (`06209e8`) stops with 1 conflict block in `tests/CMakeLists.txt` and 3 in `tests/startup_failures_test.cpp`, and `src/NoGraphicsAPI.cpp` merges with no conflict. On that merge, `git cherry-pick 89358e0` stops with 2 conflict blocks in `tests/startup_failures_test.cpp`, and `c8f0ce8` then applies with no conflict (source: trial in a detached scratch worktree with rerere off, 2026-12-01).
+- A4: the rerere cache of this clone holds no resolution of these conflicts. Of its 19 preimages, the 2 whose conflict hunks name the test's present or device-lost code hold the replay conflicts of `6b67f4f` (Task 4, 2 blocks) and of `715bbbd` (Task 3, 1 block) (source: the conflict hunks of each preimage under `.git/rr-cache`, 2026-12-01). Other tasks add entries while the epic runs. Steps 5 and 9 check a replayed resolution all the same.
+- A5: the presentation layer that the recreation puts on top of `linux-wsi` holds the same added and removed lines as the old branch on top of `pre-petafab/linux-wsi`, except for the submit line that Task 3 resolved to `petafab`'s `fence`, and one blank line. In a Debug build, `ctest -R '^test_startup_failures'` selects 13 tests, and only the 2 inherited checks of nga-col.45 fail (source: trial recreation, 2026-12-01).
+
+- [ ] **Step 1: Check the worktree, measure the RED values and make the scratch directory**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-device-lost
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse presentation-device-lost pre-petafab/presentation-device-lost
+git -C "$W" rev-parse linux-wsi device-lost petafab
+git -C "$W" merge-base --is-ancestor petafab linux-wsi; echo "wsi-based=$?"
+git -C "$W" merge-base --is-ancestor petafab device-lost; echo "lost-based=$?"
+git -C "$W" merge-base --is-ancestor petafab presentation-device-lost; echo "based=$?"
+git -C "$W" merge-base --is-ancestor linux-wsi presentation-device-lost; echo "has-wsi=$?"
+git -C "$W" merge-base --is-ancestor device-lost presentation-device-lost; echo "has-lost=$?"
+git -C "$W" rev-list presentation-device-lost | grep -cFf <(git -C "$W" rev-list main..pre-petafab/linux-wsi main..pre-petafab/device-lost)
+git -C "$W" rev-list --reverse --no-merges pre-petafab/presentation-device-lost --not pre-petafab/linux-wsi pre-petafab/device-lost
+git -C "$W" rerere status
+grep -c '"file":' "$W/compile_commands.json"
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: no status lines, `presentation-device-lost`, two equal shas `c8f0ce824f5c96c2879cecd5ae71aa0648e865ca`, then `bfdbad3d86f4e933e35f69b678be61caebb11c5b`, `06209e89ae207f1573bcd6af04b3e4134661b877` and `0e1ef38dc43bfed5015d9828d85096121b128630`. Then `wsi-based=0`, `lost-based=0`, `based=1`, `has-wsi=1`, `has-lost=1`, `12`, the 2 own commits `89358e0d0eb0c09a8884706c77295f3573573996` and `c8f0ce824f5c96c2879cecd5ae71aa0648e865ca` in that order, no `rerere status` line, `46`, and the `B=` line. Otherwise stop and report: a `linux-wsi` other than `bfdbad3` means that its review moved it since this task was specified. `based=1`, `has-wsi=1`, `has-lost=1` and `12` are the RED values of the first acceptance criterion: the old branch holds 10 commits of the old `linux-wsi` and the 2 of the old `device-lost`. `46` is the entry count of the compile database of the old tree. Every later step uses `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Detach at `linux-wsi` and start the merge of `device-lost`**
+
+The work runs on a detached `HEAD`. The branch `presentation-device-lost` moves only in step 12, after the checks, so an abort at any step before it leaves the branch at the old tip. The merge gets its subject with `-m` here, because git writes it as the first line of `MERGE_MSG`: the host's commit-msg hook `open-merge-guard` refuses a merge commit whose first line differs from that line (step 6).
+
+```bash
+git -C "$W" switch --detach linux-wsi
+git -C "$W" rev-parse HEAD
+git -C "$W" merge --no-ff --no-commit -m "merge: device-lost into presentation-device-lost (nga-col.43.10)" device-lost; echo "merge=$?"
+git -C "$W" status --porcelain
+```
+
+Expected: `HEAD is now at bfdbad3 test(wsi): check acquire at a zero drawable extent on a surface without a fixed extent (nga-col.28)`, the sha `bfdbad3d86f4e933e35f69b678be61caebb11c5b`, then `Auto-merging src/NoGraphicsAPI.cpp`, `Auto-merging tests/CMakeLists.txt`, `CONFLICT (content): Merge conflict in tests/CMakeLists.txt`, `Auto-merging tests/startup_failures_test.cpp`, `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp`, `Automatic merge failed; fix conflicts and then commit the result.` and `merge=1`. This clone has `rerere.enabled`, so git also prints `Recorded preimage for '<file>'` or `Resolved '<file>' using previous resolution.` for each conflicted file. Either is fine: step 5 checks the result. The status prints exactly these 3 lines:
+
+```
+M  src/NoGraphicsAPI.cpp
+UU tests/CMakeLists.txt
+UU tests/startup_failures_test.cpp
+```
+
+If another file is conflicted, run `git -C "$W" merge --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report.
+
+- [ ] **Step 3: Resolve `tests/CMakeLists.txt` in the merge**
+
+`linux-wsi` adds the Linux present entries (Wayland and X11 detection, `test_startup_failures_present`) and the validation forwarding entry after `test_startup_failures`. `device-lost` adds the `foreach` of its 4 device-lost operations at the same place. The resolution keeps both, the `device-lost` `foreach` first, in the order of the old joint `0f7bbcd`. `89358e0` and `c8f0ce8` edit that `foreach` and add their own after it, so they apply to this order with no conflict.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/CMakeLists.txt"
+python3 - "$W/tests/CMakeLists.txt" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 5')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> device-lost\n') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> device-lost\n', mid)
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+lost = ('    foreach(operation vkQueueSubmit2 vkWaitSemaphores vkGetQueryPoolResults vkDeviceWaitIdle)\n'
+        '        add_test(NAME test_startup_failures_device_lost_${operation} COMMAND test_startup_failures --device-lost ${operation})\n'
+        '        set_tests_properties(test_startup_failures_device_lost_${operation} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60\n'
+        '            FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")\n'
+        '    endforeach()\n')
+assert theirs == lost, 'the device-lost side is not the one this step was written for'
+assert ours.startswith('    if(NOT WIN32)\n') and ours.endswith('    set_tests_properties(test_startup_failures_validation_forwarding PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 '
+                                                       'FAIL_REGULAR_EXPRESSION "Validation Error")\n'), 'the linux-wsi side is not the one this step was written for'
+assert s[:start].endswith('FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")\n') and s[end + len('>>>>>>> device-lost\n'):].startswith('endif()\n'), \
+    'the lines around the block are not the ones this step was written for'
+open(path, 'w').write(s[:start] + theirs + ours + s[end + len('>>>>>>> device-lost\n'):])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/CMakeLists.txt"
+```
+
+Before: `3`. Then `resolved`. After: `0`. If an `AssertionError` prints, the file is unchanged: run `git -C "$W" merge --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report it. When rerere replayed a resolution, the first count is `0` and the script prints `no conflict markers`. Then go on: step 5 checks that resolution.
+
+- [ ] **Step 4: Resolve `tests/startup_failures_test.cpp` in the merge**
+
+The file holds 3 conflict blocks. Blocks 1 and 2 are one place: after `optional_capabilities`, `linux-wsi` adds its present helpers, `present_case` and `validation_forwarding_case`, and `device-lost` adds `lost_operation`, its helpers and `device_lost_case`. git aligns the two new functions on their shared `if (init.error == gpu::Error::unsupported)` block, which it leaves between the 2 blocks. As in the old joint `0f7bbcd`, the resolution keeps the `linux-wsi` functions first and the `device-lost` functions after them, and the unsupported check stays inside each case. Block 3: `main()` dispatches `--present` and `--validation-forwarding` of `linux-wsi`, then `--device-lost`.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 5')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 3 and s.count('\n=======\n') == 3 and s.count('\n>>>>>>> device-lost\n') == 3, 'expected exactly three conflict blocks'
+unsupported = ('    if (init.error == gpu::Error::unsupported)\n'
+               '    {\n'
+               '        printf("SKIP: required Vulkan device features are unavailable.\\n");\n'
+               '        return 77;\n'
+               '    }\n')
+sides = []
+between = []
+pos = 0
+for block in range(3):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> device-lost\n', mid)
+    between.append(s[pos:start])
+    sides.append((s[start + len('<<<<<<< HEAD\n'):mid], s[mid + len('=======\n'):end]))
+    pos = end + len('>>>>>>> device-lost\n')
+tail = s[pos:]
+(wsi1, lost1), (wsi2, lost2), (wsi3, lost3) = sides
+assert wsi1.startswith('const char* const headless_extensions[]{') and wsi1.endswith('int validation_forwarding_case() noexcept\n{\n#if defined(NDEBUG)\n'
+       '    printf("SKIP: builds with NDEBUG have no validation.\\n");\n    return 77;\n#else\n    gpu::set_error_callback(receive_error);\n'
+       '    const gpu::DeviceInit init = gpu::create_device();\n'), 'block 1: the linux-wsi side is not the one this step was written for'
+assert lost1.startswith('const char* lost_operation = nullptr;\n') and lost1.endswith('int device_lost_case(const char* operation) noexcept\n{\n'
+       '    const gpu::DeviceInit init = gpu::create_device({.timestamp_query_count = 8});\n'), 'block 1: the device-lost side is not the one this step was written for'
+assert between[1] == unsupported, 'the lines between blocks 1 and 2 are not the shared unsupported check'
+assert wsi2.startswith('    if (!init.device) return 1;\n') and wsi2.endswith('    return failures ? 1 : 0;\n#endif\n'), 'block 2: the linux-wsi side is not the one this step was written for'
+assert lost2.startswith('    if (!init.device)\n    {\n') and lost2.endswith('    fprintf(stderr, "FAIL: unknown device-lost operation %s\\n", operation);\n    return 1;\n'), \
+    'block 2: the device-lost side is not the one this step was written for'
+assert between[2].startswith('}\n\n#if defined(_WIN32)\n') and between[2].endswith('int main(int argc, char** argv)\n{\n'), 'the lines between blocks 2 and 3 are not the ones this step was written for'
+assert wsi3 == ('    if (argc == 2 && !strcmp(argv[1], "--present")) return present_case();\n'
+                '    if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();\n'), 'block 3: the linux-wsi side is not the one this step was written for'
+assert lost3 == '    if (argc == 3 && !strcmp(argv[1], "--device-lost")) return device_lost_case(argv[2]);\n', 'block 3: the device-lost side is not the one this step was written for'
+open(path, 'w').write(between[0] + wsi1 + unsupported + wsi2 + '}\n\n' + lost1 + unsupported + lost2 + between[2] + wsi3 + lost3 + tail)
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `9`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" merge --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 5 checks it.
+
+- [ ] **Step 5: Check the merge against both parents and the old joint**
+
+The check is the rerere check of the Global Constraints, run whether or not rerere touched a file. For each of the 3 files, it compares the added and removed lines of `git diff petafab` of the merge result with those of `linux-wsi` and of `device-lost` together, as sorted lists. A merge that keeps both sides holds each line of each side once.
+
+```bash
+git -C "$W" add tests/CMakeLists.txt tests/startup_failures_test.cpp
+pm() { git -C "$W" diff "$@" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+for f in src/NoGraphicsAPI.cpp tests/CMakeLists.txt tests/startup_failures_test.cpp; do
+    diff <( (pm petafab linux-wsi -- "$f"; pm petafab device-lost -- "$f") | sort) <(pm --cached petafab -- "$f" | sort) | grep -E '^[<>]' > "$B/merge-${f##*/}.txt"
+    echo "$f: $(wc -l < "$B/merge-${f##*/}.txt")"
+done
+cat "$B/merge-startup_failures_test.cpp.txt"
+grep -c '^    if (init.error == gpu::Error::unsupported)$' "$W/tests/startup_failures_test.cpp"
+git -C "$W" log -1 --format=%B 0f7bbcd | sed -n 3p
+"$HOME/.local/bin/open-merge-guard" --check-staged "$W"; echo "guard=$?"
+git -C "$W" rerere status
+```
+
+Before the `git add`, the index holds the 3 conflict stages of the 2 test files, and their counts are not `0`. After:
+
+```
+src/NoGraphicsAPI.cpp: 0
+tests/CMakeLists.txt: 0
+tests/startup_failures_test.cpp: 2
+< -int main()
+< +int main(int argc, char** argv)
+```
+
+Both parents change `int main()` to `int main(int argc, char** argv)`, and the merge holds that change once, so the 2 lines of the parents appear once in the merge. Then `3`: the check of `petafab`'s own case, one in `validation_forwarding_case` and one in `device_lost_case`. Each parent alone holds `2`. Then the old joint's resolution paragraph: `Both topics add startup-failure cases. The test file and CMakeLists keep the device-lost cases and the Linux present and validation-forwarding cases. The shared "unsupported device" check stays inside each case instead of being shared across them.` The resolution follows it. Then `guard=0` with no other output: outside the 2 conflicted files, the index equals the automatic merge of git, so nothing else is staged. `git rerere status` prints at most `tests/CMakeLists.txt` and `tests/startup_failures_test.cpp`, the files whose preimages rerere recorded; step 6 commits them. Any other count or line: do not commit, run `git -C "$W" merge --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report the files `$B/merge-*.txt`.
+
+- [ ] **Step 6: Commit the merge**
+
+```bash
+cat > "$B/msg-merge" <<'EOF'
+merge: device-lost into presentation-device-lost (nga-col.43.10)
+
+Recreates presentation-device-lost on the petafab replays of linux-wsi
+and device-lost (nga-col.43). Both topics add startup-failure cases.
+Resolved tests/CMakeLists.txt and tests/startup_failures_test.cpp as the
+old joint 0f7bbcd did. CMakeLists keeps the foreach of the device-lost
+operations before the Linux present and validation-forwarding entries.
+The test file keeps the present and validation-forwarding cases of
+linux-wsi, then the device-lost helpers and device_lost_case, and main()
+dispatches --present, --validation-forwarding, then --device-lost. The
+shared "unsupported device" check stays inside each case instead of
+being shared across them. src/NoGraphicsAPI.cpp merged with no conflict.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" commit -F "$B/msg-merge"
+git -C "$W" log -1 --format='%P'
+git -C "$W" rerere status
+git -C "$W" status --porcelain
+```
+
+Expected: the commit prints `[detached HEAD <sha>] merge: device-lost into presentation-device-lost (nga-col.43.10)`, then the parents `bfdbad3d86f4e933e35f69b678be61caebb11c5b 06209e89ae207f1573bcd6af04b3e4134661b877`, no `rerere status` line, and no status lines. When rerere recorded preimages, the commit also prints `Recorded resolution for '<file>'.` The first line of the message is the subject that step 2 gave with `-m`, so the commit-msg hook `open-merge-guard` accepts the commit. If the hook prints `open-merge-guard: another session holds an open merge in this checkout.`, no commit was made: stop and report.
+
+- [ ] **Step 7: Cherry-pick the own commit `89358e0`**
+
+```bash
+git -C "$W" cherry-pick 89358e0; echo "pick=$?"
+git -C "$W" status --porcelain
+```
+
+Expected: `Auto-merging tests/CMakeLists.txt`, `Auto-merging tests/startup_failures_test.cpp`, `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp`, `error: could not apply 89358e0... test(vulkan): lose the device at the present fence wait and poll`, git's hints, and `pick=1`. rerere prints a `Recorded preimage` or a `Resolved ... using previous resolution.` line, as in step 2. The status prints exactly these 2 lines:
+
+```
+M  tests/CMakeLists.txt
+UU tests/startup_failures_test.cpp
+```
+
+If another file is conflicted, run `git -C "$W" cherry-pick --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report.
+
+- [ ] **Step 8: Resolve `tests/startup_failures_test.cpp` in commit `89358e0`**
+
+`89358e0` was written on a `linux-wsi` before nga-col.22. The old joint `69762dc` adapted it when it merged nga-col.22, and its message names the resolution. `linux-wsi` now carries nga-col.22, so the cherry-pick meets the same conflict, in 2 blocks. Block 1: `89358e0` adds `lost_operation`, the forward declarations, `resize` and `lose_present_fence` before `present_frames`, and its context is the old signature `int present_frames(const char* const* extensions, ...)`, which nga-col.22 changed to `bool present_frames(const char* name, ...)`. The resolution keeps the added functions and the `linux-wsi` signature, and gives `resize` the 2-line comment of `69762dc`, which says that acquire compares `drawable_extent` on a surface without a fixed extent. Block 2: `present_case` keeps `if (!lost_operation) unchanged({});` of `89358e0` and the `presented` flag of `linux-wsi`. Outside the blocks, git merges `89358e0`'s `return lose_present_fence(device, pool, window);` into the `bool` function `present_frames`, where the failure `1` would turn into `true`. As in `69762dc`, the resolution writes `_Exit(lose_present_fence(device, pool, window));` with the comment of `69762dc` above it.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 9')
+    sys.exit(0)
+tag = '>>>>>>> 89358e0 (test(vulkan): lose the device at the present fence wait and poll)\n'
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n' + tag) == 2, 'expected exactly two conflict blocks'
+old_comment = '// get_drawable_extent marks the swapchain for recreation once it sees the new extent.\n'
+new_comment = ('// get_drawable_extent marks the swapchain for recreation once it sees the new extent. On a surface without a fixed extent,\n'
+               '// acquire also compares drawable_extent with the swapchain.\n')
+old_signature = ('// Returns 77 when no GPU presents to the surface.\n'
+                 'int present_frames(const char* const* extensions, VkSurfaceKHR_T* (*create_surface)(VkInstance_T*, void*), TestWindow& window, bool fixed_extent) noexcept\n')
+wsi_signature = ('// Returns false when no GPU presents to the surface.\n'
+                 'bool present_frames(const char* name, const char* const* extensions, VkSurfaceKHR_T* (*create_surface)(VkInstance_T*, void*), TestWindow& window,\n'
+                 '    bool fixed_extent) noexcept\n')
+out = []
+pos = 0
+for block in (1, 2):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index(tag, mid)
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    out.append(s[pos:start])
+    if block == 1:
+        assert ours == wsi_signature, 'block 1: the HEAD side is not the one this step was written for'
+        assert theirs.startswith('const char* lost_operation = nullptr;\n') and theirs.endswith(old_signature) and theirs.count(old_comment) == 1, \
+            'block 1: the 89358e0 side is not the one this step was written for'
+        out.append(theirs[:-len(old_signature)].replace(old_comment, new_comment) + ours)
+    else:
+        assert ours == '    unchanged({});\n    if (!presented)\n', 'block 2: the HEAD side is not the one this step was written for'
+        assert theirs == '    if (!lost_operation) unchanged({});\n    if (result == 77)\n', 'block 2: the 89358e0 side is not the one this step was written for'
+        out.append('    if (!lost_operation) unchanged({});\n    if (!presented)\n')
+    pos = end + len(tag)
+out.append(s[pos:])
+s = ''.join(out)
+old_call = '        if (lost_operation && acquired.render_view) return lose_present_fence(device, pool, window);\n'
+assert s.count(old_call) == 1, 'the merged lose_present_fence call is not the one this step was written for'
+s = s.replace(old_call, '        // A device-lost run ends on its first presenting surface, as receive_device_lost ends a passing run.\n'
+                        '        if (lost_operation && acquired.render_view) _Exit(lose_present_fence(device, pool, window));\n')
+open(path, 'w').write(s)
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `6`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" cherry-pick --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 9 checks it.
+
+- [ ] **Step 9: Check the resolution against the old commit and the old joint**
+
+The first check compares the added and removed lines of the resolved commit with those of `89358e0`. The second checks that each adapted line is the one of the old joint `69762dc`.
+
+```bash
+git -C "$W" add tests/startup_failures_test.cpp
+diff <(git -C "$W" show --format= 89358e0 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') | grep -E '^[<>]' > "$B/d89358e0.txt"
+cat > "$B/d89358e0.expected" <<'EOF'
+< +// get_drawable_extent marks the swapchain for recreation once it sees the new extent.
+> +// get_drawable_extent marks the swapchain for recreation once it sees the new extent. On a surface without a fixed extent,
+> +// acquire also compares drawable_extent with the swapchain.
+< +        if (lost_operation && acquired.render_view) return lose_present_fence(device, pool, window);
+> +        // A device-lost run ends on its first presenting surface, as receive_device_lost ends a passing run.
+> +        if (lost_operation && acquired.render_view) _Exit(lose_present_fence(device, pool, window));
+EOF
+diff "$B/d89358e0.expected" "$B/d89358e0.txt" && echo "only the 2 adapted places differ"
+for t in '// get_drawable_extent marks the swapchain for recreation once it sees the new extent. On a surface without a fixed extent,' \
+         '// acquire also compares drawable_extent with the swapchain.' \
+         '        // A device-lost run ends on its first presenting surface, as receive_device_lost ends a passing run.' \
+         '        if (lost_operation && acquired.render_view) _Exit(lose_present_fence(device, pool, window));'; do
+    echo "69762dc=$(git -C "$W" show 69762dc:tests/startup_failures_test.cpp | grep -cxF -- "$t") new=$(grep -cxF -- "$t" "$W/tests/startup_failures_test.cpp")"
+done
+```
+
+Before the `git add`, the cached diff holds only the `tests/CMakeLists.txt` lines of the commit, so `diff` prints the test-file lines of `89358e0` and no `only the 2 adapted places differ`. After: `only the 2 adapted places differ`, then 4 lines `69762dc=1 new=1`. Every other added and removed line is the one of `89358e0`. If the line does not print or a count is not `1`, do not commit: run `git -C "$W" cherry-pick --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report `$B/d89358e0.txt`.
+
+- [ ] **Step 10: Commit the resolved commit with its author date**
+
+```bash
+cat > "$B/msg-89358e0" <<'EOF'
+test(vulkan): lose the device at the present fence wait and poll
+
+The device-lost matrix did not reach the require_vk calls around
+vkWaitForFences and vkGetFenceStatus. On Linux those run only with a
+present context, so this topic merges device-lost and linux-wsi.
+
+Both cases present one frame through the present case's surface and
+skip with it. wait_idle waits for the pending fence. A window resize
+makes acquire recreate the swapchain, which polls the fence. The
+driver sees an X11 resize some time after the server applies it, so
+the test polls get_drawable_extent for up to one second. Without that
+wait, 14 of 20 runs never reached vkGetFenceStatus.
+
+Replayed onto the petafab merge of linux-wsi and device-lost
+(nga-col.43.10). Resolved tests/startup_failures_test.cpp as the old
+joint 69762dc did: linux-wsi (nga-col.22) gives present_frames a surface
+name and a bool result, so the helpers of this commit stay before the
+linux-wsi signature, present_case keeps "if (!lost_operation)
+unchanged({})" with the presented flag, and the merged "return
+lose_present_fence(...)" becomes "_Exit(lose_present_fence(...))",
+because a bool function would turn the failure 1 into true. A comment
+above that call says that a device-lost run ends on its first presenting
+surface. The resize() comment also says that acquire compares
+drawable_extent on a surface without a fixed extent.
+
+Refs: torus-fqx.5.9
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+EOF
+GIT_AUTHOR_DATE='2026-10-16T20:30:09+03:00' git -C "$W" commit -F "$B/msg-89358e0"
+git -C "$W" log -1 --format='%aI %an %s'
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `89358e0` with one paragraph added before its `Refs:` and `Co-Authored-By:` lines. Expected: the commit prints `[detached HEAD <sha>] test(vulkan): lose the device at the present fence wait and poll`, ` Date: Fri Oct 16 20:30:09 2026 +0300` and ` 2 files changed, 69 insertions(+), 5 deletions(-)`, then `2026-10-16T20:30:09+03:00 hohounk test(vulkan): lose the device at the present fence wait and poll`, and no status lines. `2026-10-16T20:30:09+03:00` is the author date of `89358e0`.
+
+- [ ] **Step 11: Cherry-pick the own commit `c8f0ce8` and compare it with the old one**
+
+```bash
+git -C "$W" cherry-pick c8f0ce8; echo "pick=$?"
+git -C "$W" status --porcelain
+diff <(git -C "$W" show --format= c8f0ce8 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" show --format= HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+git -C "$W" log -1 --format='%aI %s'
+```
+
+Expected: `Auto-merging tests/CMakeLists.txt`, `Auto-merging tests/startup_failures_test.cpp`, `[detached HEAD <sha>] test(vulkan): run the present-fence device-lost cases on each surface (nga-col.32)`, ` Date: Wed Oct 28 18:20:57 2026 +0200`, ` 2 files changed, 24 insertions(+), 13 deletions(-)`, `pick=0`, no status lines, `same`, and `2026-10-28T18:20:57+02:00 test(vulkan): run the present-fence device-lost cases on each surface (nga-col.32)`. The commit applies with no conflict, so it keeps its original message and author date (Global Constraints). It applies because step 8 wrote the comment line of `69762dc` above the `_Exit` call: in a trial without that line, this cherry-pick stopped with a conflict there, since `c8f0ce8` changes the call to `_Exit(lose_present_fence(name, device, pool, window));` below that comment. A conflict here: run `git -C "$W" cherry-pick --abort` and `git -C "$W" switch presentation-device-lost`, then stop and report.
+
+- [ ] **Step 12: Move the branch and check the first and third acceptance criteria**
+
+```bash
+git -C "$W" switch -C presentation-device-lost
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" merge-base --is-ancestor petafab presentation-device-lost; echo "based=$?"
+git -C "$W" merge-base --is-ancestor linux-wsi presentation-device-lost; echo "has-wsi=$?"
+git -C "$W" merge-base --is-ancestor device-lost presentation-device-lost; echo "has-lost=$?"
+git -C "$W" merge-base --is-ancestor pre-petafab/linux-wsi presentation-device-lost; echo "has-old-wsi=$?"
+git -C "$W" rev-list presentation-device-lost | grep -cFf <(git -C "$W" rev-list main..pre-petafab/linux-wsi main..pre-petafab/device-lost)
+git -C "$W" rev-list --count petafab..presentation-device-lost
+git -C "$W" log --format='%aI %s' -2 presentation-device-lost
+git -C "$W" log -1 --format='%P %s' presentation-device-lost~2
+git -C "$W" rerere status
+git -C "$W" status --porcelain
+```
+
+Before (step 1): `based=1`, `has-wsi=1`, `has-lost=1` and `12`. After: `Switched to and reset branch 'presentation-device-lost'`, `presentation-device-lost`, `based=0`, `has-wsi=0`, `has-lost=0`, `has-old-wsi=1`, `0`, `17`, then `2026-10-28T18:20:57+02:00 test(vulkan): run the present-fence device-lost cases on each surface (nga-col.32)` and `2026-10-16T20:30:09+03:00 test(vulkan): lose the device at the present fence wait and poll`, then `bfdbad3d86f4e933e35f69b678be61caebb11c5b 06209e89ae207f1573bcd6af04b3e4134661b877 merge: device-lost into presentation-device-lost (nga-col.43.10)`, no `rerere status` line and no status lines. `has-old-wsi=1` is the literal check of the first criterion; it was `1` before too, because the old branch never merged `a30e42b`, the tip of `pre-petafab/linux-wsi`. The count `0`, down from `12`, shows that no commit of the old `linux-wsi` or `device-lost` is reachable. `17` is the 12 commits of `linux-wsi`, the 2 of `device-lost`, the merge and the 2 own commits. Any other value: stop and report. The tag `pre-petafab/presentation-device-lost` keeps the old tip.
+
+- [ ] **Step 13: Compare the recreated branch with the old one**
+
+`X` is the old branch merged with the final old `linux-wsi`, whose last 2 commits (`7fd2ff9`, `a30e42b`) the old branch never merged. The comparison takes the added and removed lines of the presentation layer on top of `linux-wsi`, in the old history and in the new one. The probes show that `petafab` and the replayed parents hold none of the code of the own commits, so neither commit is dropped.
+
+```bash
+X=$(git -C "$W" merge-tree --write-tree pre-petafab/presentation-device-lost pre-petafab/linux-wsi); echo "mt=$? $X"
+pm() { git -C "$W" diff "$1" "$2" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+diff <(pm pre-petafab/linux-wsi "$X") <(pm linux-wsi presentation-device-lost) | grep -E '^[<>]' > "$B/layer.txt"
+cat "$B/layer.txt"
+for r in petafab linux-wsi device-lost presentation-device-lost; do
+    echo "$r $(git -C "$W" show "$r:tests/startup_failures_test.cpp" | grep -c 'lose_present_fence(') $(git -C "$W" show "$r:tests/startup_failures_test.cpp" | grep -c '^TEST_RESULT(vkWaitForFences, ') $(git -C "$W" show "$r:tests/CMakeLists.txt" | grep -c 'foreach(surface headless Wayland X11)')"
+done | tee "$B/probe.txt"
+echo "metal=$(git -C "$W" diff --name-only petafab presentation-device-lost | grep -ci metal)"
+```
+
+Expected: `mt=0 6c1bd214657bd4928a043bb0cf414211a4318262`, then exactly these 5 lines:
+
+```
+< -    assert_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, VK_NULL_HANDLE));
+< +    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, VK_NULL_HANDLE), "vkQueueSubmit2");
+> -    assert_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence));
+> +    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence), "vkQueueSubmit2");
+< +
+```
+
+The first 4 are the submit line of `device-lost`, which Task 3 resolved to `petafab`'s `fence`. The last is a second blank line that the old branch had before `headless_extensions`. Then the probe lines `petafab 0 0 0`, `linux-wsi 0 0 0`, `device-lost 0 0 0` and `presentation-device-lost 2 1 1`, and `metal=0`: the branch diff touches no Metal file. Measured 2026-12-01 on a trial recreation. Before (step 1), `presentation-device-lost` is the old branch, and `pm linux-wsi presentation-device-lost` holds the reversal of every `petafab` change. Any other line: stop and report `$B/layer.txt` and `$B/probe.txt`.
+
+- [ ] **Step 14: Build and run the startup failure tests in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+ctest --test-dir "$B/dbg" -N -R '^test_startup_failures' | grep -E 'Total Tests'
+cmake --build "$B/dbg" --target test_startup_failures > "$B/dbg.build" 2>&1; echo build=$?
+grep -E ': warning: ' "$B/dbg.build"
+ctest --test-dir "$B/dbg" -R '^test_startup_failures' --timeout 120 --output-on-failure > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'Test +#[0-9]+: test_startup_failures|tests passed' "$B/dbg.ctest"
+grep -E '^FAIL: ' "$B/dbg.ctest" | sed -E 's/ \[.*$//' > "$B/fails.txt"
+printf '%s\n' 'FAIL: available and optional extensions are omitted from the diagnostic' 'FAIL: all missing required extensions are listed' | diff - "$B/fails.txt" && echo "only the 2 inherited checks fail"
+for s in headless Wayland X11; do
+    for op in vkWaitForFences vkGetFenceStatus; do
+        "$B/dbg/tests/test_startup_failures" --device-lost "$op" "$s" > "$B/lost.txt" 2>&1
+        echo "$op $s rc=$? $(grep -E '^(Losing|PASS|SKIP|FAIL)' "$B/lost.txt" | tr '\n' ' ')"
+    done
+done | tee "$B/surfaces.txt"
+"$B/dbg/tests/test_startup_failures" --present > "$B/present.txt" 2>&1; echo present=$?
+grep -E '^Linux presentation' "$B/present.txt"
+```
+
+Expected: `cfg=ok`, `Total Tests: 13`, `build=0`, and exactly one warning line, `<W>/src/NoGraphicsAPI.cpp:<line>:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]`, on `petafab`'s transfer-queue mask, which the `clang-warnings` topic fixes and this topic does not touch. Then `ctest=8` and 13 test lines: `test_startup_failures ...***Failed`, then `Passed` for `test_startup_failures_device_lost_` `vkQueueSubmit2`, `vkWaitSemaphores`, `vkGetQueryPoolResults`, `vkDeviceWaitIdle`, `vkWaitForFences_headless`, `vkWaitForFences_Wayland`, `vkWaitForFences_X11`, `vkGetFenceStatus_headless`, `vkGetFenceStatus_Wayland` and `vkGetFenceStatus_X11`, and for `test_startup_failures_present` and `test_startup_failures_validation_forwarding`, then `92% tests passed, 1 tests failed out of 13`. Then `only the 2 inherited checks fail`: by the Global Constraint "Inherited failure" (bug nga-col.45), these 2 `FAIL:` lines are the inherited ones, and `test_startup_failures` passes for this task. Then 6 lines, each `rc=0` with `Losing the device on the <surface> surface.` and `PASS: <operation> reports a lost device as fatal`, for the surfaces headless, Wayland and X11. Then `present=0` and `Linux presentation, headless surface: 0 failures`, `Linux presentation, Wayland surface: 0 failures`, `Linux presentation, X11 surface: 0 failures`. Measured 2026-12-01 on a trial recreation. Before: `linux-wsi` alone registers 3 tests that `-R '^test_startup_failures'` selects (Task 4), `device-lost` alone 5, and no replayed branch registers the 6 present-fence entries.
+
+Stop and report when the `diff` prints a line: a `FAIL:` line other than the 2 inherited ones is a failure of this task. Stop and report a `***Skipped` line, a line of the loop with an `rc=` other than `0` or without `PASS:`, or a `present=` other than `0`: a skip exits 77 and is not a pass.
+
+- [ ] **Step 15: Refresh the compile database of the worktree**
+
+`CLAUDE.md`, "clangd": the worktree's `compile_commands.json` names the source files of the old tree, and `petafab` adds source files.
+
+```bash
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+( cd "$W" && cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json ); echo "clangd=$?"
+grep -c '"file":' "$W/compile_commands.json"
+git -C "$W" status --porcelain
+```
+
+Before (step 1): `46`. After: `clangd=0`, `65`, and no status lines, because `.gitignore` ignores `/build*/` and `/compile_commands.json`. Measured 2026-12-01 in a fresh build directory of the trial recreation.
+
+- [ ] **Step 16: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 10: presentation-device-lost recreated on petafab $(git -C "$W" rev-parse --short petafab). New tip: $(git -C "$W" rev-parse presentation-device-lost). Old tip: pre-petafab/presentation-device-lost $(git -C "$W" rev-parse --short pre-petafab/presentation-device-lost)."
+    echo "Merge $(git -C "$W" rev-parse --short presentation-device-lost~2): device-lost $(git -C "$W" rev-parse --short device-lost) into linux-wsi $(git -C "$W" rev-parse --short linux-wsi), as the old joint 0f7bbcd. Conflicts in tests/CMakeLists.txt (device-lost foreach first) and tests/startup_failures_test.cpp (linux-wsi cases first, the unsupported check inside each case, main dispatches --present, --validation-forwarding, --device-lost). src/NoGraphicsAPI.cpp merged with no conflict. Each file's added and removed lines against petafab are those of the two parents; the one shared line pair is the main(argc, argv) signature that both parents add."
+    echo "Own commits: git rev-list --reverse --no-merges pre-petafab/presentation-device-lost --not pre-petafab/linux-wsi pre-petafab/device-lost gives 89358e0 and c8f0ce8. Both replayed, none dropped: petafab, linux-wsi and device-lost hold none of their code (lose_present_fence( count, TEST_RESULT(vkWaitForFences count, per-surface foreach count):"
+    cat "$B/probe.txt"
+    echo "89358e0: conflict in tests/startup_failures_test.cpp, resolved as the old joint 69762dc (linux-wsi present_frames signature, presented flag, _Exit(lose_present_fence(...)), the 2-line resize comment). Author date 2026-10-16T20:30:09+03:00 kept. Differs from 89358e0 only at those 2 places:"
+    cat "$B/d89358e0.txt"
+    echo "c8f0ce8: applied with no conflict, same added and removed lines, original message and author date."
+    echo "rerere: git rerere status printed nothing after the merge commit (step 6) and after the last own commit (step 12). Steps 5 and 9 checked each conflicted file whether or not rerere resolved it."
+    echo "Layer comparison: the added and removed lines on top of linux-wsi equal those of the old branch merged with pre-petafab/linux-wsi, except the Task 3 submit line (petafab's fence) and one doubled blank line of the old branch:"
+    cat "$B/layer.txt"
+    echo "Metal: the topic touches no Metal file."
+    echo "Debug build, ctest -R '^test_startup_failures'. The FAIL lines are the 2 inherited checks of nga-col.45:"
+    grep -E 'Test +#[0-9]+: test_startup_failures|tests passed' "$B/dbg.ctest"
+    cat "$B/fails.txt"
+    cat "$B/surfaces.txt"
+    grep -E '^Linux presentation' "$B/present.txt"
+} > "$B/note.txt"
+( cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd note nga-col.43.10 --file "$B/note.txt" ); echo "note=$?"
+```
+
+Expected: `note=0`. `bd show nga-col.43.10` then shows the note with the 2 own commits, the probe lines, the 6 lines of the `89358e0` comparison, the 5 layer lines and the 2 inherited `FAIL:` lines. No commit: steps 6, 10 and 11 wrote the commits.
+
+- [ ] **Step 17: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+Expected: `clean`, no status lines, and `presentation-device-lost`.
 
 ---
 
