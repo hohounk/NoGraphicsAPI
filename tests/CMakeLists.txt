@@ -492,6 +492,11 @@ if(NOT APPLE)
         NOGRAPHICSAPI_FAILURE_FRAGMENT="${continuation_fragment_spv}")
     add_test(NAME test_startup_failures COMMAND test_startup_failures)
     set_tests_properties(test_startup_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    foreach(operation vkQueueSubmit2 vkWaitSemaphores vkGetQueryPoolResults vkDeviceWaitIdle)
+        add_test(NAME test_startup_failures_device_lost_${operation} COMMAND test_startup_failures --device-lost ${operation})
+        set_tests_properties(test_startup_failures_device_lost_${operation} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+            FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    endforeach()
 endif()
 
 # Shared shader outputs need one build owner before their independent test executables run custom commands.
