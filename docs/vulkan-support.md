@@ -36,7 +36,7 @@ conventional feature checked by device creation.
 | 64-bit timestamps (optional) | Supported queues capture GPU markers; `read_timestamps(pool)` retrieves them into CPU memory after submission completion. |
 | Shader and layout features | Scalar layout, float16, 16-bit storage access, draw parameters, and independent blending. |
 | Texture features | Compression is reported through `DeviceCaps`; exact format and usage support is queried with `supports_texture_format`. |
-| Win32 WSI | `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2`, and `VK_KHR_swapchain`. |
+| WSI | `VK_KHR_surface`, `VK_KHR_get_surface_capabilities2`, and `VK_KHR_swapchain`. Win32 adds `VK_KHR_win32_surface`; Linux adds the app's `instance_extensions`. |
 
 Windowed devices use `VK_KHR_surface_maintenance1` and [`VK_KHR_swapchain_maintenance1`][swapchain-maintenance]
 when available, with the original EXT variants also accepted. Swapchain maintenance supplies a completion
@@ -54,6 +54,13 @@ Storage-image usage requires per-format read/write-without-format support. Vulka
 `shaderStorageImageReadWithoutFormat` and `shaderStorageImageWriteWithoutFormat` feature bits; those bits
 are neither required nor enabled. BC/ASTC compression is also optional for device creation; applications
 must check their asset formats before using them.
+
+### Linux presentation
+
+The app owns the window and supplies three `DeviceDesc` WSI fields. `instance_extensions` names the surface extensions,
+such as `VK_KHR_wayland_surface` or `VK_KHR_xcb_surface`. `create_surface` returns the surface, and the device owns
+and destroys it. `drawable_extent` returns the window extent. On a surface without a fixed extent, such as Wayland,
+each acquire asks it. Both callbacks get `wsi_user`. Null callbacks keep the Win32 path.
 
 ## GPU heaps and application-side allocation
 
@@ -330,6 +337,9 @@ Submit through `submit_and_present(device, desc)`, which always uses queue zero 
 back to presentation after all submitted command buffers.
 The acquired view is a color attachment: its semaphore wait and acquire layout transition use color-output stages,
 allowing vertex work to proceed before acquisition completes. Explicit application timeline waits retain their all-command scope.
+After a window resize on a surface with a fixed extent, call `get_drawable_extent()` before acquire. It marks the swapchain
+for recreation. On a surface without a fixed extent, such as Wayland, each acquire asks `DeviceDesc::drawable_extent` and
+recreates the swapchain when the extent changed.
 Windowed device creation/destruction, drawable queries, acquire, and presentation stay on the native
 message-pump thread; other work follows the threading rules above. Binary WSI semaphores remain private, while
 `VK_KHR_swapchain_maintenance1` present fences support safe reuse and swapchain replacement without

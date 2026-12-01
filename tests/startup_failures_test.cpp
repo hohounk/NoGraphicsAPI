@@ -8,6 +8,9 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
 #endif
+#if defined(NOGRAPHICSAPI_TEST_WAYLAND)
+#include <wayland-client.h>
+#endif
 #include <vulkan/vulkan.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +43,9 @@ VkImageUsageFlags last_view_usage = 0;
 uint32 failures = 0, reports = 0;
 bool reported_fatal = false;
 char diagnostic[2048]{};
+uint32 instance_layers = 0;
+char instance_extension_names[16][VK_MAX_EXTENSION_NAME_SIZE]{};
+uint32 instance_extension_count = 0;
 
 VkResult enumerate_extensions(gpu::Span<const char* const> names, uint32* count, VkExtensionProperties* values) noexcept
 {
@@ -170,8 +176,18 @@ bool inject(const char* operation) noexcept
         return inject(#name) ? failure_result : name arguments; \
     }
 
-TEST_CREATE(vkCreateInstance, (const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* instance),
-    (info, allocator, instance), instances)
+VkResult VKAPI_CALL test_vkCreateInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* instance)
+{
+    instance_layers = info->enabledLayerCount;
+    instance_extension_count = info->enabledExtensionCount < 16 ? info->enabledExtensionCount : 16;
+    for (uint32 index = 0; index < instance_extension_count; ++index)
+        snprintf(instance_extension_names[index], VK_MAX_EXTENSION_NAME_SIZE, "%s", info->ppEnabledExtensionNames[index]);
+    if (inject("vkCreateInstance")) return failure_result;
+    const VkResult result = vkCreateInstance(info, allocator, instance);
+    if (result == VK_SUCCESS) ++live.instances;
+    return result;
+}
+
 TEST_CREATE(vkCreateBuffer, (VkDevice device, const VkBufferCreateInfo* info, const VkAllocationCallbacks* allocator, VkBuffer* buffer),
     (device, info, allocator, buffer), buffers)
 TEST_CREATE(vkAllocateMemory, (VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator, VkDeviceMemory* memory),
@@ -740,6 +756,281 @@ void optional_capabilities(gpu::Device* device) noexcept
     hide_optional_features = false;
 }
 
+const char* const headless_extensions[]{VK_KHR_SURFACE_EXTENSION_NAME, VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME};
+#if defined(NOGRAPHICSAPI_TEST_WAYLAND)
+const char* const wayland_extensions[]{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME};
+#endif
+#if defined(NOGRAPHICSAPI_TEST_XCB)
+const char* const xcb_extensions[]{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_XCB_SURFACE_EXTENSION_NAME};
+#endif
+
+// Headless and Wayland surfaces have no fixed extent and ask drawable_extent. An X11 window has a fixed extent.
+struct TestWindow
+{
+    gpu::uint32x2 extent;
+    uint32 surface_calls, extent_calls;
+#if defined(NOGRAPHICSAPI_TEST_WAYLAND)
+    wl_display* display;
+    wl_compositor* compositor;
+    wl_surface* surface;
+#endif
+#if defined(NOGRAPHICSAPI_TEST_XCB)
+    xcb_connection_t* connection;
+    xcb_window_t window;
+#endif
+};
+
+bool instance_extension_available(const char* name) noexcept
+{
+    VkExtensionProperties extensions[gpu::max_instance_extensions]{};
+    uint32 count = gpu::max_instance_extensions;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, extensions);
+    return gpu::has_name({extensions, count}, name);
+}
+
+VkSurfaceKHR_T* create_headless_surface(VkInstance_T* instance, void* user) noexcept
+{
+    const PFN_vkCreateHeadlessSurfaceEXT create = gpu::load_instance_proc<PFN_vkCreateHeadlessSurfaceEXT>(instance, "vkCreateHeadlessSurfaceEXT");
+    const VkHeadlessSurfaceCreateInfoEXT info{.sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT};
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    ++static_cast<TestWindow*>(user)->surface_calls;
+    return create && create(instance, &info, nullptr, &surface) == VK_SUCCESS ? surface : VK_NULL_HANDLE;
+}
+
+#if defined(NOGRAPHICSAPI_TEST_WAYLAND)
+void bind_compositor(void* user, wl_registry* registry, uint32 name, const char* interface, uint32) noexcept
+{
+    if (!strcmp(interface, wl_compositor_interface.name))
+        static_cast<TestWindow*>(user)->compositor = static_cast<wl_compositor*>(wl_registry_bind(registry, name, &wl_compositor_interface, 1));
+}
+
+void remove_global(void*, wl_registry*, uint32) noexcept
+{
+}
+
+const wl_registry_listener registry_listener{.global = bind_compositor, .global_remove = remove_global};
+
+VkSurfaceKHR_T* create_wayland_surface(VkInstance_T* instance, void* user) noexcept
+{
+    TestWindow& window = *static_cast<TestWindow*>(user);
+    const PFN_vkCreateWaylandSurfaceKHR create = gpu::load_instance_proc<PFN_vkCreateWaylandSurfaceKHR>(instance, "vkCreateWaylandSurfaceKHR");
+    const VkWaylandSurfaceCreateInfoKHR info{.sType = VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR, .display = window.display, .surface = window.surface};
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    ++window.surface_calls;
+    return create && create(instance, &info, nullptr, &surface) == VK_SUCCESS ? surface : VK_NULL_HANDLE;
+}
+#endif
+
+#if defined(NOGRAPHICSAPI_TEST_XCB)
+VkSurfaceKHR_T* create_xcb_surface(VkInstance_T* instance, void* user) noexcept
+{
+    TestWindow& window = *static_cast<TestWindow*>(user);
+    const PFN_vkCreateXcbSurfaceKHR create = gpu::load_instance_proc<PFN_vkCreateXcbSurfaceKHR>(instance, "vkCreateXcbSurfaceKHR");
+    const VkXcbSurfaceCreateInfoKHR info{.sType = VK_STRUCTURE_TYPE_XCB_SURFACE_CREATE_INFO_KHR, .connection = window.connection, .window = window.window};
+    VkSurfaceKHR surface = VK_NULL_HANDLE;
+    ++window.surface_calls;
+    return create && create(instance, &info, nullptr, &surface) == VK_SUCCESS ? surface : VK_NULL_HANDLE;
+}
+#endif
+
+VkSurfaceKHR_T* create_no_surface(VkInstance_T*, void*) noexcept
+{
+    return VK_NULL_HANDLE;
+}
+
+gpu::uint32x2 test_window_extent(void* user) noexcept
+{
+    TestWindow& window = *static_cast<TestWindow*>(user);
+    ++window.extent_calls;
+    return window.extent;
+}
+
+void wsi_failures() noexcept
+{
+    const NativeResources before = live;
+    arm(nullptr);
+    const gpu::DeviceInit init = gpu::create_device({.create_surface = create_no_surface});
+    check(!init.device && init.error == gpu::Error::unsupported && reports == 1 && !reported_fatal && strstr(diagnostic, "returned no Vulkan surface"),
+        "a create_surface callback without a surface reports why presentation is unsupported");
+    unchanged(before);
+    // Names the device enables on its own may repeat in instance_extensions. Each name reaches vkCreateInstance once.
+    const char* repeated[3]{VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME};
+    uint32 repeated_count = 2;
+    if (instance_extension_available(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) repeated[repeated_count++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    arm(nullptr);
+    const gpu::DeviceInit repeated_init =
+        gpu::create_device({.instance_extensions = repeated, .instance_extension_count = repeated_count, .create_surface = create_no_surface});
+    check(!repeated_init.device && reports == 1 && strstr(diagnostic, "returned no Vulkan surface"), "instance creation succeeds with repeated instance_extensions");
+    for (uint32 name = 0; name < repeated_count; ++name)
+    {
+        uint32 occurrences = 0;
+        for (uint32 index = 0; index < instance_extension_count; ++index)
+            if (strcmp(instance_extension_names[index], repeated[name]) == 0) ++occurrences;
+        check(occurrences == 1, "a repeated instance extension name reaches vkCreateInstance once");
+    }
+    unchanged(before);
+}
+
+void validation_disabled() noexcept
+{
+    const NativeResources before = live;
+    arm(nullptr);
+    const gpu::DeviceInit init = gpu::create_device({.validation = false});
+    check(init.device != nullptr, "device creation without validation succeeds");
+    if (!init.device) return;
+    check(!instance_layers && !init.device->debug_messenger, "validation = false enables no layer and no messenger");
+    gpu::destroy_device(init.device);
+    unchanged(before);
+}
+
+// Returns false when no GPU presents to the surface.
+bool present_frames(const char* name, const char* const* extensions, VkSurfaceKHR_T* (*create_surface)(VkInstance_T*, void*), TestWindow& window,
+    bool fixed_extent) noexcept
+{
+    const uint32 earlier_failures = failures;
+    window.surface_calls = window.extent_calls = 0;
+    arm(nullptr);
+    const gpu::DeviceInit init = gpu::create_device({.swapchain_format = gpu::Format::bgra8_srgb, .instance_extensions = extensions,
+        .instance_extension_count = 2, .create_surface = create_surface, .drawable_extent = test_window_extent, .wsi_user = &window});
+    if (init.error == gpu::Error::unsupported && !strstr(diagnostic, "create_surface"))
+    {
+        printf("No GPU presents to a %s surface.\n", name);
+        return false;
+    }
+    check(init.device && window.surface_calls == 1, "device creation calls create_surface once with wsi_user and succeeds");
+    if (!init.device) return true;
+    gpu::Device* device = init.device;
+    gpu::CommandPool* pool = gpu::create_command_pool(device);
+    gpu::TimelineSemaphore* timeline = gpu::create_timeline_semaphore(device);
+    check(pool && timeline, "presentation fixture is available");
+    for (uint64 frame = 1; pool && timeline && frame <= 5; ++frame)
+    {
+        // A surface without a fixed extent reports no resize, so acquire alone must follow drawable_extent, also to and from 0x0.
+        if (frame == 3 && !fixed_extent) window.extent = {.x = 80, .y = 56};
+        if (frame == 4 && !fixed_extent) window.extent = {};
+        if (frame == 5 && !fixed_extent) window.extent = {.x = 80, .y = 56};
+        gpu::reset_command_pool(pool);
+        gpu::CommandBuffer* commands = gpu::begin_commands(pool);
+        const gpu::SwapchainFrame acquired = gpu::acquire(commands);
+        if (window.extent.x == 0)
+            check(!acquired.render_view && acquired.extent.x == 0 && acquired.extent.y == 0, "acquire returns an empty frame at a zero extent");
+        else
+            check(acquired.render_view && acquired.extent.x == window.extent.x && acquired.extent.y == window.extent.y,
+                "acquire returns an image of the window extent");
+        gpu::end_commands(commands);
+        if (acquired.render_view)
+            gpu::submit_and_present(device, {.commands = {&commands, 1}, .completion = {.semaphore = timeline, .value = frame}});
+        else
+            gpu::submit(device, {.commands = {&commands, 1}, .completion = {.semaphore = timeline, .value = frame}});
+        gpu::wait_timeline({.semaphore = timeline, .value = frame});
+    }
+    const gpu::uint32x2 extent = gpu::get_drawable_extent(device);
+    check(extent.x == window.extent.x && extent.y == window.extent.y, "get_drawable_extent returns the window extent");
+    check(fixed_extent ? window.extent_calls == 0 : window.extent_calls != 0, "drawable_extent is asked only when the surface has no fixed extent");
+    check(reports == 0, "presentation reports no diagnostic");
+    gpu::wait_idle(device);
+    gpu::destroy_timeline_semaphore(timeline);
+    gpu::destroy_command_pool(pool);
+    gpu::destroy_device(device);
+    printf("Linux presentation, %s surface: %u failures\n", name, failures - earlier_failures);
+    return true;
+}
+
+// Every surface that a GPU presents to runs. Headless and Wayland surfaces have no fixed extent, and an X11 window has one.
+int present_case() noexcept
+{
+    gpu::set_error_callback(receive_error);
+    const gpu::uint32x2 initial_extent{.x = 64, .y = 48};
+    TestWindow window{.extent = initial_extent};
+    bool presented = false;
+    if (instance_extension_available(VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME))
+        presented = present_frames("headless", headless_extensions, create_headless_surface, window, false);
+#if defined(NOGRAPHICSAPI_TEST_WAYLAND)
+    window.display = instance_extension_available(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME) ? wl_display_connect(nullptr) : nullptr;
+    if (window.display)
+    {
+        wl_registry* registry = wl_display_get_registry(window.display);
+        wl_registry_add_listener(registry, &registry_listener, &window);
+        wl_display_roundtrip(window.display);
+        if (window.compositor)
+        {
+            window.extent = initial_extent;
+            window.surface = wl_compositor_create_surface(window.compositor);
+            presented = present_frames("Wayland", wayland_extensions, create_wayland_surface, window, false) || presented;
+            wl_surface_destroy(window.surface);
+            wl_compositor_destroy(window.compositor);
+        }
+        wl_registry_destroy(registry);
+        wl_display_disconnect(window.display);
+    }
+#endif
+#if defined(NOGRAPHICSAPI_TEST_XCB)
+    window.connection = instance_extension_available(VK_KHR_XCB_SURFACE_EXTENSION_NAME) ? xcb_connect(nullptr, nullptr) : nullptr;
+    if (window.connection && !xcb_connection_has_error(window.connection))
+    {
+        window.extent = initial_extent;
+        const xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(window.connection)).data;
+        window.window = xcb_generate_id(window.connection);
+        xcb_create_window(window.connection, XCB_COPY_FROM_PARENT, window.window, screen->root, 0, 0, uint16(window.extent.x), uint16(window.extent.y), 0,
+            XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual, 0, nullptr);
+        xcb_flush(window.connection);
+        presented = present_frames("X11", xcb_extensions, create_xcb_surface, window, true) || presented;
+        xcb_destroy_window(window.connection, window.window);
+    }
+    if (window.connection) xcb_disconnect(window.connection);
+#endif
+    gpu::set_error_callback(nullptr);
+    unchanged({});
+    if (!presented)
+    {
+        printf("SKIP: no GPU presents to a headless, Wayland or X11 surface.\n");
+        return 77;
+    }
+    return failures ? 1 : 0;
+}
+
+int validation_forwarding_case() noexcept
+{
+#if defined(NDEBUG)
+    printf("SKIP: builds with NDEBUG have no validation.\n");
+    return 77;
+#else
+    gpu::set_error_callback(receive_error);
+    const gpu::DeviceInit init = gpu::create_device();
+    if (init.error == gpu::Error::unsupported)
+    {
+        printf("SKIP: required Vulkan device features are unavailable.\n");
+        return 77;
+    }
+    if (!init.device) return 1;
+    gpu::Device* device = init.device;
+    if (!device->debug_messenger)
+    {
+        printf("SKIP: VK_EXT_debug_utils is unavailable.\n");
+        gpu::destroy_device(device);
+        return 77;
+    }
+    const PFN_vkSubmitDebugUtilsMessageEXT submit_message =
+        gpu::load_instance_proc<PFN_vkSubmitDebugUtilsMessageEXT>(device->instance, "vkSubmitDebugUtilsMessageEXT");
+    check(submit_message != nullptr, "vkSubmitDebugUtilsMessageEXT is available with VK_EXT_debug_utils");
+    if (submit_message)
+    {
+        const VkDebugUtilsMessengerCallbackDataEXT info{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "info probe"};
+        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+        arm(nullptr);
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &info);
+        check(reports == 0, "messages below warning severity are not forwarded");
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+        check(reports == 1 && !reported_fatal && !strcmp(diagnostic, "NoGraphicsAPI validation: warning probe"),
+            "a validation warning reaches the error callback as nonfatal");
+    }
+    gpu::destroy_device(device);
+    gpu::set_error_callback(nullptr);
+    printf("Validation forwarding: %u failures\n", failures);
+    return failures ? 1 : 0;
+#endif
+}
+
 const char* lost_operation = nullptr;
 
 void receive_device_lost(const char* message, bool fatal) noexcept
@@ -831,12 +1122,23 @@ DWORD WINAPI callback_thread(void*) noexcept
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--present")) return present_case();
+    if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
     if (argc == 3 && !strcmp(argv[1], "--device-lost")) return device_lost_case(argv[2]);
     gpu::set_error_callback(receive_error);
     arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
     gpu::DeviceInit init = gpu::create_device();
     check(!init.device && init.error == gpu::Error::out_of_memory, "instance allocation failure returns an error instead of terminating");
     reported("vkCreateInstance", {});
+#if !defined(_WIN32)
+    int window = 0;
+    arm(nullptr);
+    init = gpu::create_device({.window = &window});
+    check(!init.device && init.error == gpu::Error::unsupported && reports == 1 && !reported_fatal && strstr(diagnostic, "create_surface"),
+        "presentation without a create_surface callback reports why it is unsupported");
+#endif
+    wsi_failures();
+    validation_disabled();
     arm(nullptr);
     init = gpu::create_device({.timestamp_query_count = 8});
     if (init.error == gpu::Error::unsupported)
