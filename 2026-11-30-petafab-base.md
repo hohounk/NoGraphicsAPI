@@ -1256,8 +1256,8 @@ Expected: `clean`, and no status lines.
 
 ### Task 5: Replay `pr/16-fixes` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `pr/16-fixes` holds the PR #16 code commits and the local fixes on top of `petafab`. Each use of `storage_input_output16` reads `petafab`'s `DeviceCaps` field (amended 2026-12-01, owner decision: `petafab` keeps the field).
 
@@ -1268,14 +1268,19 @@ Expected: `clean`, and no status lines.
 - In a Debug build of the topic, `ctest -R '^test_(device_info|device_info_format|api)$'` passes.
 - An examples build of the topic compiles `examples/device_info/device_info.cpp`.
 
-**Files (expected):**
-- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp`
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `examples/device_info/device_info.cpp`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/api_test.cpp`
-- Modify: `tests/device_info_test.cpp`
-- Modify: `tests/device_info_format_test.cpp`
+**Files:**
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (through the rebase; conflict in `3282682`)
+- Modify: `src/NoGraphicsAPI.cpp` (through the rebase; conflicts in `3282682` and `967853d`)
+- Modify: `examples/device_info/device_info.cpp` (through the rebase; new against `petafab`, unchanged against the topic)
+- Modify: `tests/CMakeLists.txt` (through the rebase; conflict in `88dbf2a`)
+- Modify: `tests/api_test.cpp` (through the rebase; conflict in `88dbf2a`)
+- Modify: `tests/device_info_test.cpp` (through the rebase; new against `petafab`, unchanged against the topic)
+- Modify: `tests/device_info_format_test.cpp` (through the rebase; new against `petafab`, unchanged against the topic)
+- Modify: `examples/device_info/CMakeLists.txt` (through the rebase; new against `petafab`, unchanged against the topic)
+- Modify: `examples/CMakeLists.txt` (through the rebase)
+- Modify: `examples/cube/cube.cpp` (through the rebase)
+- Modify: `examples/deferred_renderer/deferred_renderer.cpp` (through the rebase)
+- Modify: `examples/triangle/triangle.cpp` (through the rebase)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/pr/16-fixes` (source: Task 1 Produces).
@@ -1285,6 +1290,560 @@ Expected: `clean`, and no status lines.
 - A1: the worktree `.worktrees/pr16-fixes` holds `pr/16-fixes` (source: `git worktree list`, 2026-11-30).
 - A2: `main` is an ancestor of `pr/16-fixes`, and the topic has 6 commits on `main` (source: `git merge-base --is-ancestor`, `git rev-list --count`, 2026-11-30).
 - A3: the frozen branch `pr/16-device-diagnostics` does not move (source: `CLAUDE.md`).
+
+- [ ] **Step 1: Check the worktree, measure the RED values and make the scratch directory**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse pr/16-fixes pre-petafab/pr/16-fixes
+git -C "$W" merge-base --is-ancestor main pr/16-fixes; echo "on-main=$?"
+git -C "$W" rev-list --count main..pr/16-fixes
+git -C "$W" rev-parse pr/16-device-diagnostics
+git -C "$W" merge-base --is-ancestor petafab pr/16-fixes; echo "based=$?"
+git -C "$W" cat-file -e petafab:tests/device_info_test.cpp; echo "petafab-test=$?"
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: no status lines, `pr/16-fixes`, two equal shas `abcf94a3523a3746c12a2e2bb7e3c8f8fe73b7a7`, `on-main=0`, `6`, `a48f70ec7090baaa503e58b2c5b5837f458125aa`, `based=1`, `petafab-test=128` (after a `fatal:` line), and the `B=` line. Otherwise stop and report. `based=1` is the RED value of the first acceptance criterion, and `petafab-test=128` shows that `petafab` has no device info test. Every later step uses `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Start the rebase**
+
+```bash
+GIT_EDITOR=true git -C "$W" rebase --onto petafab main pr/16-fixes
+git -C "$W" status --porcelain
+```
+
+Expected: the rebase stops at `Rebasing (1/6)` with `CONFLICT (content): Merge conflict in include/NoGraphicsAPI/NoGraphicsAPI.hpp`, `CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp` and `error: could not apply 3282682... feat: add device information diagnostics`. This clone has `rerere.enabled`, so git also prints `Recorded preimage for '<file>'` for each of the two files, or `Resolved '<file>' using previous resolution.` Either is fine: step 5 checks the result. The status prints exactly these 8 lines:
+
+```
+M  examples/CMakeLists.txt
+M  examples/cube/cube.cpp
+M  examples/deferred_renderer/deferred_renderer.cpp
+A  examples/device_info/CMakeLists.txt
+A  examples/device_info/device_info.cpp
+M  examples/triangle/triangle.cpp
+UU include/NoGraphicsAPI/NoGraphicsAPI.hpp
+UU src/NoGraphicsAPI.cpp
+```
+
+If another file is conflicted, run `git -C "$W" rebase --abort`, then stop and report: `petafab` moved since this step was written.
+
+- [ ] **Step 3: Resolve `include/NoGraphicsAPI/NoGraphicsAPI.hpp` in commit `3282682`**
+
+The conflict is at the end of `struct DeviceCaps`. `petafab` gives `storage_input_output16` a comment and adds `storage_push_constant16` after `indirect_mesh_draw`. The topic adds `texture_compression_etc2` before `storage_input_output16`, and `unified_image_layouts` and `swapchain_maintenance1` after `indirect_mesh_draw`. The resolution keeps `petafab`'s three lines unchanged, so the topic declares no `storage_input_output16` of its own, and puts the topic's three new fields around them.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/include/NoGraphicsAPI/NoGraphicsAPI.hpp"
+python3 - "$W/include/NoGraphicsAPI/NoGraphicsAPI.hpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 5')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 3282682 ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 3282682 ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+assert ours == ('    bool storage_input_output16 = false; // 16-bit shader stage inputs/outputs; enabled on Vulkan only when advertised.\n'
+                '    bool indirect_mesh_draw = false;\n'
+                '    bool storage_push_constant16 = false; // Vulkan-only capability; not needed for 16-bit members of GPU roots.\n'), 'the petafab side is not the one this step was written for'
+assert theirs == ('    bool texture_compression_etc2 = false;\n'
+                  '    bool storage_input_output16 = false;\n'
+                  '    bool indirect_mesh_draw = false;\n'
+                  '    bool unified_image_layouts = false;\n'
+                  '    bool swapchain_maintenance1 = false;\n'), 'the topic side is not the one this step was written for'
+resolved = ('    bool texture_compression_etc2 = false;\n'
+            + ours
+            + '    bool unified_image_layouts = false;\n'
+              '    bool swapchain_maintenance1 = false;\n')
+open(path, 'w').write(s[:start] + resolved + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/include/NoGraphicsAPI/NoGraphicsAPI.hpp"
+```
+
+Before: `3`. Then `resolved`. After: `0`. If an `AssertionError` prints, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0` and the script prints `no conflict markers`. Then go on: step 5 checks that resolution.
+
+- [ ] **Step 4: Resolve `src/NoGraphicsAPI.cpp` in commit `3282682`**
+
+Three conflicts, each between one `petafab` line and the topic's line at the same place. `struct Candidate`: `petafab` adds `rejection_reason`, the topic adds `driver_properties`. `inspect_candidate`: `petafab` links `descriptor_properties` to `vulkan12_properties` for the descriptor-buffer path, the topic links `vulkan12_properties` to `driver_properties`. The caps of `create_device`: `petafab` sets `storage_push_constant16`, the topic sets `unified_image_layouts` and `swapchain_maintenance1`. Each resolution keeps the `petafab` line and puts the topic's lines after it. Both property chains of `petafab` end in `vulkan12_properties`, so the driver properties are read on the descriptor-heap path and on the descriptor-buffer path. The caps follow the field order of step 3.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+python3 - "$W/src/NoGraphicsAPI.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 5')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 3 and s.count('\n=======\n') == 3 and s.count('\n>>>>>>> 3282682 ') == 3, 'expected exactly three conflict blocks'
+blocks = [
+    ('    char rejection_reason[1536]{};\n',
+     '    VkPhysicalDeviceDriverProperties driver_properties{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};\n'),
+    ('    result.descriptor_properties.pNext = &result.vulkan12_properties;\n',
+     '    result.vulkan12_properties.pNext = &result.driver_properties;\n'),
+    ('        .storage_push_constant16 = selected.storage_push_constant16,\n',
+     '        .unified_image_layouts = selected.unified_image_layouts,\n'
+     '        .swapchain_maintenance1 = selected.khr_swapchain_maintenance1,\n'),
+]
+for expected_ours, expected_theirs in blocks:
+    start = s.index('<<<<<<< HEAD\n')
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 3282682 ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    assert ours == expected_ours, 'the petafab side is not the one this step was written for: ' + ours
+    assert theirs == expected_theirs, 'the topic side is not the one this step was written for: ' + theirs
+    s = s[:start] + ours + theirs + s[end_line:]
+open(path, 'w').write(s)
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Before: `9`. Then `resolved`. After: `0`. The script writes the file only after all three blocks passed their checks. On an `AssertionError`, run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 5 checks it. `.swapchain_maintenance1` still reads `khr_swapchain_maintenance1` here, as in `3282682`: step 10 adapts it in the commit that fixes that field.
+
+- [ ] **Step 5: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add include/NoGraphicsAPI/NoGraphicsAPI.hpp src/NoGraphicsAPI.cpp
+diff <(git -C "$W" show --format= 3282682 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`, the comparison prints the lines of the two conflicted files and no `same`. After: only `same`. Every added and removed line of the replayed commit equals one of `3282682`, so the commit is unchanged and only its context moved. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 6: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg1" <<'EOF'
+feat: add device information diagnostics
+
+Replayed onto petafab (nga-col.43.5). Resolved
+include/NoGraphicsAPI/NoGraphicsAPI.hpp: petafab comments
+storage_input_output16 and adds storage_push_constant16 after
+indirect_mesh_draw. The resolution keeps petafab's three lines unchanged
+and puts texture_compression_etc2 before them and unified_image_layouts
+and swapchain_maintenance1 after them. Resolved src/NoGraphicsAPI.cpp:
+petafab adds rejection_reason to Candidate, links descriptor_properties
+to vulkan12_properties for the descriptor-buffer path, and sets
+storage_push_constant16 in the caps. The resolution keeps each petafab
+line and puts this commit's line after it. Both property chains end in
+vulkan12_properties, so the driver properties are read on both
+descriptor paths.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" commit -F "$B/msg1"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `3282682`, which is its subject alone, with one paragraph and the attribution lines added. Expected: the commit prints `[detached HEAD <sha>] feat: add device information diagnostics`. The rebase applies `(2/6)` and `(3/6)` with no conflict, then stops at `Rebasing (4/6)` with `CONFLICT (content): Merge conflict in tests/CMakeLists.txt`, `CONFLICT (content): Merge conflict in tests/api_test.cpp` and `error: could not apply 88dbf2a... fix(examples): device_info unit boundaries and API major version`. The status prints exactly these 5 lines:
+
+```
+M  examples/device_info/device_info.cpp
+UU tests/CMakeLists.txt
+UU tests/api_test.cpp
+A  tests/device_info_format_test.cpp
+A  tests/device_info_test.cpp
+```
+
+A conflict at `(2/6)` or `(3/6)`, or in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 7: Resolve `tests/CMakeLists.txt` and `tests/api_test.cpp` in commit `88dbf2a`**
+
+`tests/CMakeLists.txt`: `petafab` adds `test_barrier_batch` right after `test_api`, where the topic adds `test_device_info` and `test_device_info_format`. The resolution puts the two device info tests first, right after `test_api` as on `main`, then a blank line, then `petafab`'s block unchanged. `tests/api_test.cpp`: `petafab` adds `!default_caps.storage_push_constant16` to the default-caps `static_assert`, and the topic adds `texture_compression_etc2`, `unified_image_layouts` and `swapchain_maintenance1` to the same lines. The resolution keeps every check of both sides, in the field order of `DeviceCaps`, on three lines under 160 columns.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/CMakeLists.txt" "$W/tests/api_test.cpp"
+python3 - "$W/tests/CMakeLists.txt" "$W/tests/api_test.cpp" <<'EOF'
+import sys
+cmake_path, api_path = sys.argv[1], sys.argv[2]
+
+def resolve(path, expected_ours, expected_theirs, make_resolution):
+    s = open(path).read()
+    if '<<<<<<< ' not in s:
+        print('no conflict markers in ' + path + ': rerere replayed a resolution, check it in step 8')
+        return
+    assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 88dbf2a ') == 1, 'expected exactly one conflict block in ' + path
+    start = s.index('<<<<<<< HEAD\n')
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 88dbf2a ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    assert ours == expected_ours, 'the petafab side is not the one this step was written for: ' + ours
+    assert theirs == expected_theirs, 'the topic side is not the one this step was written for: ' + theirs
+    open(path, 'w').write(s[:start] + make_resolution(ours, theirs) + s[end_line:])
+    print('resolved ' + path)
+
+barrier_batch = ('set(barrier_batch_code ${CMAKE_CURRENT_BINARY_DIR}/shaders/barrier_batch.comp.${NOGRAPHICSAPI_SHADER_EXTENSION})\n'
+                 'NoGraphicsAPI_compile_slang(${barrier_batch_code} ${CMAKE_CURRENT_SOURCE_DIR}/barrier_batch.slang computeMain compute\n'
+                 '    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/barrier_batch_shared.h)\n'
+                 'add_executable(test_barrier_batch barrier_batch_test.cpp ${barrier_batch_code})\n'
+                 'NoGraphicsAPI_disable_exceptions(test_barrier_batch)\n'
+                 'target_link_libraries(test_barrier_batch PRIVATE NoGraphicsAPI::NoGraphicsAPI NoGraphicsAPIUtility::types)\n'
+                 'target_compile_definitions(test_barrier_batch PRIVATE NOGRAPHICSAPI_BARRIER_BATCH_PATH="${barrier_batch_code}")\n'
+                 'add_test(NAME test_barrier_batch COMMAND test_barrier_batch)\n'
+                 'set_tests_properties(test_barrier_batch PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")\n')
+device_info = ('add_executable(test_device_info device_info_test.cpp)\n'
+               'NoGraphicsAPI_disable_exceptions(test_device_info)\n'
+               'target_link_libraries(test_device_info PRIVATE NoGraphicsAPI::NoGraphicsAPI)\n'
+               'add_test(NAME test_device_info COMMAND test_device_info)\n'
+               'set_tests_properties(test_device_info PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")\n'
+               '\n'
+               'add_executable(test_device_info_format device_info_format_test.cpp)\n'
+               'NoGraphicsAPI_disable_exceptions(test_device_info_format)\n'
+               'target_link_libraries(test_device_info_format PRIVATE NoGraphicsAPI::NoGraphicsAPI)\n'
+               'add_test(NAME test_device_info_format COMMAND test_device_info_format ${CMAKE_CURRENT_BINARY_DIR}/device_info_format.txt)\n')
+resolve(cmake_path, barrier_batch, device_info, lambda ours, theirs: theirs + '\n' + ours)
+
+pad = '              '
+resolve(api_path,
+        pad + '!default_caps.texture_compression_astc && !default_caps.storage_input_output16 && !default_caps.indirect_mesh_draw &&\n'
+        + pad + '!default_caps.storage_push_constant16);\n',
+        pad + '!default_caps.texture_compression_astc && !default_caps.texture_compression_etc2 && !default_caps.storage_input_output16 &&\n'
+        + pad + '!default_caps.indirect_mesh_draw && !default_caps.unified_image_layouts && !default_caps.swapchain_maintenance1);\n',
+        lambda ours, theirs: (pad + '!default_caps.texture_compression_astc && !default_caps.texture_compression_etc2 && !default_caps.storage_input_output16 &&\n'
+                              + pad + '!default_caps.indirect_mesh_draw && !default_caps.storage_push_constant16 && !default_caps.unified_image_layouts &&\n'
+                              + pad + '!default_caps.swapchain_maintenance1);\n'))
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/CMakeLists.txt" "$W/tests/api_test.cpp"
+```
+
+Before: `<W>/tests/CMakeLists.txt:3` and `<W>/tests/api_test.cpp:3`. Then `resolved <W>/tests/CMakeLists.txt` and `resolved <W>/tests/api_test.cpp`. After: both counts `0`. The script is scratch tooling outside the project, so the AGENTS.md rule against lambdas does not bind it. On an `AssertionError`, run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution of a file, its first count is `0` and the script prints `no conflict markers in` that file. Step 8 checks it.
+
+- [ ] **Step 8: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add tests/CMakeLists.txt tests/api_test.cpp
+pm() { grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+diff <(git -C "$W" show --format= 88dbf2a -- . ':!tests/api_test.cpp' | pm) <(git -C "$W" diff --cached HEAD -- . ':!tests/api_test.cpp' | pm) && echo same
+git -C "$W" diff --cached HEAD -- tests/api_test.cpp | pm
+```
+
+Before the `git add`, the comparison prints the lines of `tests/CMakeLists.txt` and no `same`. After: `same`, then exactly these 5 lines:
+
+```
+-              !default_caps.texture_compression_astc && !default_caps.storage_input_output16 && !default_caps.indirect_mesh_draw &&
+-              !default_caps.storage_push_constant16);
++              !default_caps.texture_compression_astc && !default_caps.texture_compression_etc2 && !default_caps.storage_input_output16 &&
++              !default_caps.indirect_mesh_draw && !default_caps.storage_push_constant16 && !default_caps.unified_image_layouts &&
++              !default_caps.swapchain_maintenance1);
+```
+
+`same` shows that the four other files of `88dbf2a`, `tests/CMakeLists.txt` among them, add and remove exactly the lines of the old commit. The 5 lines show that `tests/api_test.cpp` keeps `petafab`'s check of `storage_push_constant16` and adds the three checks of `88dbf2a`. If `same` does not print, or the lines differ, do not commit: run `git -C "$W" rebase --abort`, then stop and report the output.
+
+- [ ] **Step 9: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg4" <<'EOF'
+fix(examples): device_info unit boundaries and API major version
+
+The PR #16 review (torus-fqx.5.10) found three gaps. print_bytes
+printed 1024 bytes as "1024 bytes" because each unit test used > and
+not >=. The API major version kept the variant bits because the decode
+had no 0x7f mask. get_device_info and get_device_memory_info had no
+runtime test, and the default-caps static_assert left out three fields
+and the device_name check.
+
+test_device_info_format includes the example with main renamed, the
+same include seam that test_startup_failures uses. test_device_info
+checks the info invariants on a real device and skips without one.
+
+Replayed onto petafab (nga-col.43.5). Resolved tests/CMakeLists.txt:
+petafab adds test_barrier_batch right after test_api. The resolution
+puts the two device info tests first, right after test_api as on main,
+and keeps petafab's block after them. Resolved tests/api_test.cpp:
+petafab adds !default_caps.storage_push_constant16 to the default-caps
+static_assert. The resolution keeps that check and adds the three
+checks of this commit, in the field order of DeviceCaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" commit -F "$B/msg4"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `88dbf2a` with one paragraph added before its trailer. Expected: the commit line `[detached HEAD <sha>] fix(examples): device_info unit boundaries and API major version`. The rebase then stops at `Rebasing (5/6)` with `CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp` and `error: could not apply 967853d... fix(vulkan): report swapchain_maintenance1 on EXT-only drivers`. The status prints only `UU src/NoGraphicsAPI.cpp`. A conflict in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 10: Resolve `src/NoGraphicsAPI.cpp` in commit `967853d`**
+
+On `main`, swapchain maintenance was required for a windowed device, and `967853d` stores the EXT flag in `Candidate` so that the cap is true on an EXT-only driver. `petafab` makes swapchain maintenance optional. Its `Candidate::swapchain_maintenance` and `Device::swapchain_maintenance` are true when the device enables `VK_KHR_` or `VK_EXT_swapchain_maintenance1` together with its feature, and false when it falls back to core presentation. Both conflicts are between `petafab`'s new `Candidate` lines and the topic's `ext_swapchain_maintenance1` flag. The resolution keeps `petafab`'s side of both, drops the flag, and sets the cap from `state->swapchain_maintenance`, the field that decides whether the device uses the extension. The cap so keeps the purpose of `967853d`, true on an EXT-only driver, and it does not report a KHR extension whose feature the device did not enable.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+python3 - "$W/src/NoGraphicsAPI.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 11')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n>>>>>>> 967853d ') == 2, 'expected exactly two conflict blocks'
+blocks = [
+    ('    bool swapchain_maintenance = false;\n'
+     '    bool relative_present = false;\n'
+     '    bool descriptor_heap = false;\n',
+     '    bool ext_swapchain_maintenance1 = false;\n'),
+    ('    result.relative_present = features.present_timing.presentAtRelativeTime == VK_TRUE;\n'
+     '    result.swapchain_maintenance = surface && features.swapchain_maintenance1.swapchainMaintenance1 == VK_TRUE;\n'
+     '#if defined(NOGRAPHICSAPI_TEST_LEGACY_PRESENTATION)\n'
+     '    result.swapchain_maintenance = false;\n'
+     '#endif\n'
+     '    result.descriptor_heap = native_heap;\n',
+     '    result.ext_swapchain_maintenance1 = ext_swapchain_maintenance1;\n'),
+]
+for expected_ours, expected_theirs in blocks:
+    start = s.index('<<<<<<< HEAD\n')
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 967853d ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    assert ours == expected_ours, 'the petafab side is not the one this step was written for: ' + ours
+    assert theirs == expected_theirs, 'the topic side is not the one this step was written for: ' + theirs
+    s = s[:start] + ours + s[end_line:]
+old = '        .swapchain_maintenance1 = selected.khr_swapchain_maintenance1 || selected.ext_swapchain_maintenance1,\n'
+new = '        .swapchain_maintenance1 = state->swapchain_maintenance,\n'
+assert s.count(old) == 1, 'the merged caps line is not the one this step was written for'
+s = s.replace(old, new)
+assert 'ext_swapchain_maintenance1 = ext_swapchain_maintenance1' not in s and 'selected.ext_swapchain_maintenance1' not in s
+open(path, 'w').write(s)
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Before: `6`. Then `resolved`. After: `0`. git merged the caps line of `967853d` with no conflict, to `selected.khr_swapchain_maintenance1 || selected.ext_swapchain_maintenance1`, and the script replaces that line too. On an `AssertionError`, run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 11 checks it.
+
+- [ ] **Step 11: Check the resolution**
+
+```bash
+git -C "$W" add src/NoGraphicsAPI.cpp
+git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '
+git -C "$W" grep -c 'ext_swapchain_maintenance1' -- src/NoGraphicsAPI.cpp
+```
+
+Before the `git add`, the first command prints the lines of the merge, conflict markers included. After: exactly these 2 lines, then `src/NoGraphicsAPI.cpp:2`:
+
+```
+-        .swapchain_maintenance1 = selected.khr_swapchain_maintenance1,
++        .swapchain_maintenance1 = state->swapchain_maintenance,
+```
+
+The 2 lines are `petafab`'s own: the local `ext_swapchain_maintenance1` of `inspect_candidate` and its use in `QueriedFeatures features(...)`. Before step 10, the conflicted file holds 5 such lines: these 2, the topic's `Candidate` field and assignment, and the merged caps line. Any other output: do not commit, run `git -C "$W" rebase --abort`, then stop and report it.
+
+- [ ] **Step 12: Commit the resolved commit and finish the rebase**
+
+```bash
+cat > "$B/msg5" <<'EOF'
+fix(vulkan): report swapchain_maintenance1 on EXT-only drivers
+
+inspect_candidate computed ext_swapchain_maintenance1 and accepted a
+device on it, and create_device enabled the EXT extension and the
+feature. But Candidate stored only the KHR flag, so on a driver that
+exposes only VK_EXT_swapchain_maintenance_1, get_device_caps reported
+swapchain_maintenance1 = false on a device that had the feature.
+
+Candidate now stores the EXT flag too, and the caps field is the OR
+of both. The test is test_startup_failures_present_ext_swapchain_maintenance1
+on the presentation-pr/16 topic, because Linux presentation comes
+from linux-wsi.
+
+Replayed onto petafab (nga-col.43.5). Resolved src/NoGraphicsAPI.cpp:
+petafab makes swapchain maintenance optional. Candidate and Device
+carry swapchain_maintenance, true when the device enables the KHR or
+the EXT extension with its feature, and false when it falls back to
+core presentation. The resolution keeps petafab's Candidate fields,
+drops the EXT flag of the paragraph above, and sets the caps field
+from state->swapchain_maintenance. The cap stays true on an EXT-only
+driver, and it is false when the device did not enable the feature.
+
+Refs: torus-fqx.5.8
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" commit -F "$B/msg5"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+The message is the original message of `967853d` with one paragraph added before its trailers. Expected: the commit line `[detached HEAD <sha>] fix(vulkan): report swapchain_maintenance1 on EXT-only drivers`, then `(6/6)` applies with no conflict, `Successfully rebased and updated refs/heads/pr/16-fixes.`, no status lines, and `pr/16-fixes`. A conflict at `(6/6)`: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 13: Compare the replayed commits with the old ones**
+
+```bash
+git -C "$W" merge-base --is-ancestor petafab pr/16-fixes; echo "based=$?"
+git -C "$W" log --oneline petafab..pr/16-fixes
+git -C "$W" range-diff --creation-factor=100 main..pre-petafab/pr/16-fixes petafab..pr/16-fixes > "$B/range-diff.txt"
+grep -E '^[0-9-]+: ' "$B/range-diff.txt"
+pm() { git -C "$W" show --format= "$1" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+set -- $(git -C "$W" rev-list --reverse main..pre-petafab/pr/16-fixes)
+for n in $(git -C "$W" rev-list --reverse petafab..pr/16-fixes); do
+    diff <(pm "$1") <(pm "$n") > /dev/null && echo "same $(git -C "$W" rev-parse --short=7 "$1")" || echo "changed $(git -C "$W" rev-parse --short=7 "$1")"
+    shift
+done | tee "$B/pairs.txt"
+git -C "$W" diff --stat petafab pr/16-fixes | tail -1
+git -C "$W" diff --stat main pre-petafab/pr/16-fixes | tail -1
+```
+
+Before (step 1): `based=1`. After: `based=0`. The log prints 6 lines, newest first: `fix(examples): name out_of_memory in the device_info error switch`, `fix(vulkan): report swapchain_maintenance1 on EXT-only drivers`, `fix(examples): device_info unit boundaries and API major version`, `tests: assert default device info and memory info`, `feat: refactor device info output functions for improved readability`, `feat: add device information diagnostics`. The range-diff pairs all 6 commits: `1:  3282682 !`, `2:  aaebec7 =`, `3:  49aafe2 =`, `4:  88dbf2a !`, `5:  967853d !`, `6:  abcf94a =`. A `!` comes from moved context and from the paragraph added to the message. `--creation-factor=100` makes git pair `967853d`, whose diff changed. If git still prints it as a `5:  967853d <` row and a `-:  ------- >` row, that is no finding: the loop below pairs the commits by position. The loop prints exactly `same 3282682`, `same aaebec7`, `same 49aafe2`, `changed 88dbf2a`, `changed 967853d`, `same abcf94a`. Steps 8 and 11 checked the two changed commits line by line. The `--stat` lines are `12 files changed, 303 insertions(+), 5 deletions(-)` for the replay and `12 files changed, 304 insertions(+), 4 deletions(-)` for the old topic: `tests/api_test.cpp` gains one line and loses one more (step 8), and `src/NoGraphicsAPI.cpp` loses the two lines of the EXT flag (step 11). Any other pairing, a `changed` line for another commit, or other `--stat` numbers: stop and report.
+
+- [ ] **Step 14: Check that the topic declares no `storage_input_output16`**
+
+```bash
+git -C "$W" diff petafab pr/16-fixes | grep -E '^[-+].*storage_input_output16'
+git -C "$W" diff petafab pr/16-fixes | grep -cE '^[-+].*bool storage_input_output16'
+git -C "$W" grep -c 'bool storage_input_output16' -- include/NoGraphicsAPI/NoGraphicsAPI.hpp
+```
+
+Expected: exactly these 3 lines, then `0`, then `include/NoGraphicsAPI/NoGraphicsAPI.hpp:1`:
+
+```
++    print_line("16-bit storage in/out", "%s", caps.storage_input_output16 ? "yes" : "no");
+-              !default_caps.texture_compression_astc && !default_caps.storage_input_output16 && !default_caps.indirect_mesh_draw &&
++              !default_caps.texture_compression_astc && !default_caps.texture_compression_etc2 && !default_caps.storage_input_output16 &&
+```
+
+Each line reads `petafab`'s `DeviceCaps::storage_input_output16`: the print of `examples/device_info/device_info.cpp` and the default-caps check of `tests/api_test.cpp`. The `0` and the `:1` show that the header holds only `petafab`'s declaration. A step 3 that had taken the topic side of the header block would print `2` for the second command, a removed and an added declaration.
+
+- [ ] **Step 15: Build and run the three tests in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target NoGraphicsAPI NoGraphicsAPI_descriptor_buffer test_api test_device_info test_device_info_format > "$B/dbg.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_(device_info|device_info_format|api)$' --timeout 120 -V > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'FAIL:|Test +#|tests passed|Failed|\*\*\*' "$B/dbg.ctest"
+```
+
+Before: `petafab` has no `test_device_info` and no `test_device_info_format` (step 1, `petafab-test=128`). After: `cfg=ok`, `build=0`, `ctest=0`, three `Passed` lines for `test_api`, `test_device_info` and `test_device_info_format`, and `100% tests passed, 0 tests failed out of 3`. A `***Skipped` line for `test_device_info` means that the device lacks a required feature: stop and report. A line that holds `FAIL:` names the check that failed: stop and report it. `NoGraphicsAPI_descriptor_buffer` is built here for step 17.
+
+- [ ] **Step 16: Compile the example sources of the topic**
+
+```bash
+cmake -S "$W" -B "$B/ex" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/ex.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/ex" --target examples/device_info/CMakeFiles/example_device_info.dir/device_info.cpp.o > "$B/ex.build" 2>&1; echo build=$?
+grep -E 'Building CXX object|warning:|error:' "$B/ex.build"
+for o in triangle/CMakeFiles/example_triangle.dir/triangle.cpp.o cube/CMakeFiles/example_cube.dir/cube.cpp.o \
+         deferred_renderer/CMakeFiles/example_deferred_renderer.dir/deferred_renderer.cpp.o; do
+    ( cd "$B/ex" && sh -c "$(ninja -t commands -s "examples/$o")" ) > "$B/ex_obj.txt" 2>&1 && echo "compiled $o" || { echo "FAIL: $o"; cat "$B/ex_obj.txt"; }
+done
+```
+
+Before: on `petafab` the object target `examples/device_info/CMakeFiles/example_device_info.dir/device_info.cpp.o` does not exist, and ninja prints `unknown target`. After: `cfg=ok`, `build=0`, the one line `[1/1] Building CXX object examples/device_info/CMakeFiles/example_device_info.dir/device_info.cpp.o` with no `warning:` or `error:` line, then `compiled triangle/...`, `compiled cube/...` and `compiled deferred_renderer/...`. The step builds object files only: on Linux, `examples/common/example_window_win32.cpp` fails to compile and every example executable links it (`CLAUDE.md`, Gate). The objects of `triangle`, `cube` and `deferred_renderer` wait on that target in ninja, so the loop runs their compile commands alone. These three sources hold the topic's `get_device_info(device).device_name` lines. A `FAIL:` line: stop and report it.
+
+- [ ] **Step 17: Check the device diagnostics on both descriptor paths**
+
+`petafab` (`2075d4a`) runs a device without `VK_EXT_descriptor_heap` on `VK_EXT_descriptor_buffer`. `tests/libNoGraphicsAPI_descriptor_buffer.a` is the library compiled with `NOGRAPHICSAPI_TEST_DESCRIPTOR_BUFFER`, which takes that path on any device. The step links the topic's `examples/device_info/device_info.cpp` against each library and compares the two outputs on the same GPU. It writes nothing into the topic.
+
+```bash
+for v in heap:"$B/dbg/libNoGraphicsAPI.a" buffer:"$B/dbg/tests/libNoGraphicsAPI_descriptor_buffer.a"; do
+    clang++ -std=c++20 -stdlib=libc++ -fno-exceptions -fno-rtti -I"$W/include" "$W/examples/device_info/device_info.cpp" "${v#*:}" -lvulkan -lc++abi \
+        -o "$B/probe_${v%%:*}" && echo "linked ${v%%:*}"
+done
+"$B/probe_heap" > "$B/probe_heap.txt" 2>&1; echo heap=$?
+"$B/probe_buffer" > "$B/probe_buffer.txt" 2>&1; echo buffer=$?
+diff "$B/probe_heap.txt" "$B/probe_buffer.txt" | tee "$B/probe.diff"
+grep -cE '^driver {26}[^ ]' "$B/probe_heap.txt" "$B/probe_buffer.txt"
+```
+
+Expected: `linked heap`, `linked buffer`, `heap=0`, `buffer=0`, and a diff of exactly one hunk, `14,19c14,19`. Its 6 lines on the `<` side are `image descriptor align`, `sampler descriptor align`, `resource heap alignment`, `sampler heap alignment`, `min resource heap range` and `min sampler heap range`, each nonzero (measured 2026-12-01: 32, 32, 64, 32, 96768 and 512 bytes). Its 6 lines on the `>` side are the same labels with `0 bytes`. The last command prints `<B>/probe_heap.txt:1` and `<B>/probe_buffer.txt:1`: the `driver` line holds a driver name on both paths, because `driver_properties` hangs off `vulkan12_properties` on both property chains (step 4). Without that link the name is empty and the count is `0`. The device name, the ids and the API version are outside the diff, so they are equal on both paths.
+
+Every other cap reads a field that `petafab` fills on both paths: the memory sizes, `max_push_data_size`, `texture_heap_alignment`, the compression flags, `storage_input_output16`, `unified_image_layouts`, and `swapchain_maintenance1` from step 10. No diagnostic reads a capability that `petafab` removed. The six alignment fields copy `VkPhysicalDeviceDescriptorHeapPropertiesEXT`, which `petafab` queries only on the descriptor-heap path, so they read 0 on the buffer path. That is a gap, not a replay error: step 18 files it, by the Global Constraint "Fix the replay, add no feature".
+
+If the `<` side shows `0 bytes` too, the GPU has no native descriptor heap: record that, and step 18 still files the bead. If the diff shows any other line, a diagnostic differs between the paths: stop and report it.
+
+- [ ] **Step 18: File the gap as a bead under nga-col**
+
+```bash
+{
+cat <<'EOF'
+The six descriptor-heap fields that PR #16 adds to DeviceCaps read 0 on a device that petafab runs on the VK_EXT_descriptor_buffer path. The replay of pr/16-fixes onto petafab (nga-col.43.5) found this gap and did not fix it, by the plan's Global Constraint "Fix the replay, add no feature".
+
+image_descriptor_alignment, sampler_descriptor_alignment, resource_heap_alignment, sampler_heap_alignment, min_resource_heap_reserved_range and min_sampler_heap_reserved_range copy from Device::heap_properties, a VkPhysicalDeviceDescriptorHeapPropertiesEXT, in create_device of src/NoGraphicsAPI.cpp. Since petafab 2075d4a, inspect_candidate chains that struct into vkGetPhysicalDeviceProperties2 only when the device has VK_EXT_descriptor_heap and VK_KHR_shader_untyped_pointers. On the descriptor-buffer path it chains VkPhysicalDeviceDescriptorBufferPropertiesEXT instead, and create_descriptor_bindings fills only imageDescriptorSize and samplerDescriptorSize of heap_properties. example_device_info then prints "0 bytes" for the six fields, and the header does not say what a zero means.
+
+EVIDENCE: examples/device_info/device_info.cpp of the replayed pr/16-fixes, linked against libNoGraphicsAPI.a and against tests/libNoGraphicsAPI_descriptor_buffer.a (NOGRAPHICSAPI_TEST_DESCRIPTOR_BUFFER) of one Debug build and run on the same GPU, differs in exactly these lines (diff of the heap output against the buffer output):
+
+EOF
+sed 's/^/    /' "$B/probe.diff"
+cat <<'EOF'
+
+## Steps to Reproduce
+
+1. Configure the topic pr/16-fixes with -DNOGRAPHICSAPI_BUILD_TESTS=ON and build the targets NoGraphicsAPI and NoGraphicsAPI_descriptor_buffer.
+2. Link examples/device_info/device_info.cpp against each of the two libraries with -lvulkan, and run both on a GPU with VK_EXT_descriptor_heap.
+3. Compare the outputs: the six alignment lines are nonzero for libNoGraphicsAPI.a and "0 bytes" for libNoGraphicsAPI_descriptor_buffer.a.
+
+## Acceptance Criteria
+
+- The owner decided what the six fields report on the descriptor-buffer path: the matching VkPhysicalDeviceDescriptorBufferPropertiesEXT values, a documented zero, or no such fields in DeviceCaps.
+- On the descriptor-buffer path, example_device_info prints no value for these fields that the decision does not define.
+
+## Detector
+
+test_device_info added to descriptor_buffer_tests in tests/CMakeLists.txt, with a check of the six fields against the decision. The variant links NoGraphicsAPI_descriptor_buffer, so it runs the buffer path on any GPU.
+EOF
+} > "$B/bead.md"
+id="$(cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd-file --title "DeviceCaps descriptor-heap alignment fields read 0 on the descriptor-buffer path" \
+    --type task --body-file "$B/bead.md" --parent nga-col --labels discovered \
+    --search "descriptor buffer" --search "image_descriptor_alignment" --search "heap_properties")"
+echo "file=$? id=$id"
+echo "$id" > "$B/bead-id.txt"
+```
+
+Expected: `file=0` and `id=nga-col.<n>`. Exit 1 means that the bead exists and `bd lint` found something: run `cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd lint "$id"`, fix what it prints with `bd update`, and go on. Exit 3 means that `bd-file` found an open bead that may be the same: nothing was created. Stop and report the matches that it printed on stderr. Exit 2: stop and report the message.
+
+- [ ] **Step 19: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 5: pr/16-fixes replayed onto petafab. New tip: $(git -C "$W" rev-parse pr/16-fixes)."
+    echo "Conflicts: 3282682 in include/NoGraphicsAPI/NoGraphicsAPI.hpp (end of DeviceCaps: petafab's storage_input_output16, indirect_mesh_draw and storage_push_constant16 lines kept unchanged; texture_compression_etc2 before them, unified_image_layouts and swapchain_maintenance1 after them) and src/NoGraphicsAPI.cpp (three blocks, each petafab line kept and the topic line put after it: Candidate::driver_properties after rejection_reason, the driver_properties link after the descriptor_properties link, the two caps after storage_push_constant16). 88dbf2a in tests/CMakeLists.txt (device info tests right after test_api, petafab's test_barrier_batch after them) and tests/api_test.cpp (default-caps static_assert keeps storage_push_constant16 and adds the three checks of the commit). 967853d in src/NoGraphicsAPI.cpp: petafab makes swapchain maintenance optional and stores swapchain_maintenance; the EXT flag of the commit is dropped and the cap reads state->swapchain_maintenance. aaebec7, 49aafe2 and abcf94a applied with no conflict."
+    echo "Dropped: none. petafab has no device info, memory info or driver properties of its own (git grep -nE 'DeviceInfo|driverName|DRIVER_PROPERTIES' petafab -- include src prints nothing). 967853d is kept, adapted: petafab covers the EXT detection, and the commit now reads it."
+    echo "storage_input_output16: petafab keeps DeviceCaps::storage_input_output16 (owner decision 2026-12-01). The topic declares no such field; its two uses read petafab's field (step 14)."
+    echo "Metal: the topic has no Metal hunk. src/NoGraphicsAPIMetal.mm defines no get_device_info or get_device_memory_info, on pre-petafab/pr/16-fixes as after the replay."
+    echo "range-diff --creation-factor=100 main..pre-petafab/pr/16-fixes petafab..pr/16-fixes:"
+    cat "$B/range-diff.txt"
+    echo "Added and removed lines per pair:"
+    cat "$B/pairs.txt"
+    echo "Debug build:"
+    grep -E 'Test +#|tests passed' "$B/dbg.ctest"
+    echo "Examples: device_info.cpp, triangle.cpp, cube.cpp and deferred_renderer.cpp compile (object files only; example_window_win32.cpp fails on Linux)."
+    echo "Criterion 3, device_info on the descriptor-heap path against the descriptor-buffer path, same GPU:"
+    cat "$B/probe.diff"
+    echo "Only the six VK_EXT_descriptor_heap alignment fields differ; they read 0 on the buffer path. Gap filed as $(cat "$B/bead-id.txt")."
+} > "$B/note.txt"
+( cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd note nga-col.43.5 --file "$B/note.txt" )
+```
+
+Expected: `bd note` exits 0. `bd show nga-col.43.5` then shows the note with the range-diff, the 6 pair lines, `100% tests passed` and the id of the bead of step 18. No commit: the rebase wrote the commits.
+
+- [ ] **Step 20: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+```
+
+Expected: `clean`, and no status lines.
 
 ---
 
