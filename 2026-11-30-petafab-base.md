@@ -1982,8 +1982,8 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 
 Added 2026-12-01 by owner decision. It runs before Task 13, which merges it first.
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** A branch `upstream-test-fixes` from `petafab` holds one commit that gives each extension that the stub `enumerate_extensions` of `tests/startup_failures_test.cpp` injects a `specVersion` of 1, so that `test_startup_failures` passes on it.
 
@@ -1994,7 +1994,7 @@ Added 2026-12-01 by owner decision. It runs before Task 13, which merges it firs
 - The worktree `.worktrees/upstream-test-fixes` holds the branch, with its own compile database (`CLAUDE.md`, "clangd").
 - The notes of bug nga-col.45 name the commit sha.
 
-**Files (expected):**
+**Files:**
 - Modify: `tests/startup_failures_test.cpp`
 
 **Interfaces:**
@@ -2004,6 +2004,172 @@ Added 2026-12-01 by owner decision. It runs before Task 13, which merges it firs
 **Assumptions:**
 - A1: on `petafab`, `enumerate_extensions` writes `values[index] = {};`, and `has_name` requires `specVersion >= minimum_revision` with default 1 since `772f063` (source: `git show petafab:tests/startup_failures_test.cpp`, `git show petafab:src/NoGraphicsAPI.cpp`, 2026-12-01).
 - A2: no branch `upstream-test-fixes` and no worktree `.worktrees/upstream-test-fixes` exist (source: `git branch`, 2026-12-01).
+- A3 (added at specification, verified 2026-12-01): `test_startup_failures` is the only test that `ctest -R '^test_startup_failures$'` selects on `petafab`, and no topic of the queue changes the line `values[index] = {};` of the stub (source: `git show petafab:tests/CMakeLists.txt`, `git show <topic>:tests/startup_failures_test.cpp` for the 11 topics). A trial in a detached worktree of `petafab` measured: 2 failures before, 0 failures after `values[index] = {.specVersion = 1};`, and `KILLED` for the revert-the-fix mutant.
+
+- [ ] **Step 1: Check that the branch and the worktree do not exist yet, and make the scratch directory**
+
+```bash
+R=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$R/.worktrees/upstream-test-fixes
+git -C "$R" rev-parse --verify -q refs/heads/upstream-test-fixes; echo "branch=$?"
+test -e "$W" && echo "exists: $W" || echo "no worktree"
+git -C "$R" rev-parse petafab
+git -C "$R" cat-file -p petafab:tests/startup_failures_test.cpp | grep -c '^        values\[index\] = {};$'
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: `branch=1`, `no worktree`, `0e1ef38dc43bfed5015d9828d85096121b128630`, `1`, and the `B=` line. Otherwise stop and report: `branch=0` or `exists:` means that an earlier run left the branch or the worktree (A2), and another sha means that `petafab` moved since this task was specified. Every later step uses `R`, `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Create the branch, its worktree and its compile database**
+
+```bash
+git -C "$R" worktree add -q -b upstream-test-fixes "$W" petafab && echo wt=ok
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-list --count petafab..upstream-test-fixes
+( cd "$W" && cmake -S . -B build-clangd -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json ); echo "clangd=$?"
+readlink "$W/compile_commands.json"
+grep -c "\"file\": \"$W/tests/startup_failures_test.cpp\"" "$W/build-clangd/compile_commands.json"
+( cd "$W" && clangd --check=tests/startup_failures_test.cpp 2>&1 | grep -E '^E\[[^]]*\] \[' )
+git -C "$W" status --porcelain
+```
+
+Before (step 1): no worktree. After: `wt=ok`, `upstream-test-fixes`, `0`, `clangd=0`, `build-clangd/compile_commands.json`, `1`, then nothing from the `clangd --check` line and no status lines. The configure step of `CLAUDE.md`, section "clangd", is enough: no build. Upstream's `.gitignore` ignores `/build*/` and `/compile_commands.json`, so the status stays empty. `clangd --check` itself exits non-zero for failed refactoring tweaks; only an `E[...] [` line is a finding. If one prints, stop and report it.
+
+- [ ] **Step 3: Run `test_startup_failures` on the unchanged branch to watch it fail**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_startup_failures > "$B/red.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_startup_failures$' --timeout 120 -V > "$B/red.ctest" 2>&1; echo ctest=$?
+grep -E 'FAIL:|Startup failure|tests passed|Failed|\*\*\*' "$B/red.ctest"
+```
+
+Expected: `cfg=ok`, `build=0`, `ctest=8`, and 6 lines. `-V` puts the ctest number of the test and `: ` in front of each output line of the test. The lines, in this order:
+
+```
+<n>: FAIL: available and optional extensions are omitted from the diagnostic [No compatible GPU found.
+<n>: FAIL: all missing required extensions are listed [No compatible GPU found.
+<n>: Startup failure returns and cleanup: 2 failures
+1/1 Test #<n>: test_startup_failures ............***Failed    <time> sec
+0% tests passed, 1 tests failed out of 1
+	 <n> - test_startup_failures (Failed)
+```
+
+These are the 2 checks of nga-col.45 (Global Constraints, "Inherited failure"). The diagnostic after each `[` lists `VK_KHR_shader_untyped_pointers` as missing for each GPU, although the stub injects it: its `specVersion` is 0. A `***Skipped` line means that the host has no device the test can use: stop and report. Any other `FAIL:` line: stop and report it.
+
+- [ ] **Step 4: Give each injected extension `specVersion` 1**
+
+```bash
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+old = ('        values[index] = {};\n'
+       '        snprintf(values[index].extensionName, sizeof(values[index].extensionName), "%s", names.data[index]);\n')
+new = ('        values[index] = {.specVersion = 1};\n'
+       '        snprintf(values[index].extensionName, sizeof(values[index].extensionName), "%s", names.data[index]);\n')
+assert s.count(old) == 1, 'the stub enumerate_extensions is not the one this step was written for'
+open(path, 'w').write(s.replace(old, new))
+print('fixed')
+EOF
+grep -c '^        values\[index\] = {.specVersion = 1};$' "$W/tests/startup_failures_test.cpp"
+grep -c '^        values\[index\] = {};$' "$W/tests/startup_failures_test.cpp"
+git -C "$W" diff --stat
+```
+
+Before: `0` and `1`. Then `fixed`. After: `1` and `0`, and `1 file changed, 1 insertion(+), 1 deletion(-)` for `tests/startup_failures_test.cpp`. On an `AssertionError` the file is unchanged: stop and report it. `has_name` in `src/NoGraphicsAPI.cpp` requires `specVersion >= minimum_revision`, default 1, so each injected extension now counts as present. `VkExtensionProperties` holds `extensionName` and `specVersion`, and the designated initializer zeroes `extensionName` before the `snprintf` writes it, as `{}` did. `src/NoGraphicsAPI.cpp` does not change.
+
+- [ ] **Step 5: Run `test_startup_failures` to watch it pass**
+
+```bash
+cmake --build "$B/dbg" --target test_startup_failures > "$B/green.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_startup_failures$' --timeout 120 -V > "$B/green.ctest" 2>&1; echo ctest=$?
+grep -E 'FAIL:|Startup failure|tests passed|Failed|\*\*\*' "$B/green.ctest"
+```
+
+Before (step 3): `ctest=8` and `2 failures`. After: `build=0`, `ctest=0`, and 3 lines: `<n>: Startup failure returns and cleanup: 0 failures`, `The following tests passed:` and `100% tests passed, 0 tests failed out of 1`. No `FAIL:` line.
+
+- [ ] **Step 6: Prove that the test sees the fix reverted**
+
+The mutant puts back the copy of `tests/startup_failures_test.cpp` at HEAD, which is `petafab`'s `values[index] = {};`. Run it before the commit of step 7: after the commit, HEAD holds the fix and the mutant changes nothing. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures > /dev/null && $B/dbg/tests/test_startup_failures" \
+    --expect '^FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' \
+    --head tests/startup_failures_test.cpp ) > "$B/mutate.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate.txt` is `KILLED`, and the lines that match `--expect` are `FAIL: available and optional extensions are omitted from the diagnostic [No compatible GPU found.` and `FAIL: all missing required extensions are listed [No compatible GPU found.`. The status prints only ` M tests/startup_failures_test.cpp`, because `mutate.sh` put the fixed file back. `SURVIVED` or `WRONG REASON` means that the test does not see the stub `specVersion`: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 7: Commit**
+
+```bash
+cat > "$B/msg" <<'EOF'
+fix(tests): give the stub extensions of test_startup_failures specVersion 1 (nga-col.45)
+
+Since 772f063, has_name in src/NoGraphicsAPI.cpp finds an extension
+only when its specVersion is at least minimum_revision, which defaults
+to 1. The stub enumerate_extensions of test_startup_failures zeroed each
+VkExtensionProperties it injects, so every injected extension had
+specVersion 0 and create_device treated it as missing. Two checks then
+failed on petafab: "available and optional extensions are omitted from
+the diagnostic" and "all missing required extensions are listed",
+because the diagnostic named VK_KHR_shader_untyped_pointers, which the
+stub offers.
+
+The stub now gives each injected extension specVersion 1. has_name and
+create_device stay as upstream has them.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97RdRKtEAUuje18gwAt
+EOF
+git -C "$W" add tests/startup_failures_test.cpp
+git -C "$W" commit -F "$B/msg"
+git -C "$W" status --porcelain
+```
+
+Expected: `[upstream-test-fixes <sha>] fix(tests): give the stub extensions of test_startup_failures specVersion 1 (nga-col.45)`, then `1 file changed, 1 insertion(+), 1 deletion(-)`, and no status lines.
+
+- [ ] **Step 8: Check the branch against the acceptance criteria**
+
+```bash
+git -C "$R" merge-base --is-ancestor petafab upstream-test-fixes; echo "based=$?"
+git -C "$R" rev-list --count petafab..upstream-test-fixes
+git -C "$R" diff --name-only petafab upstream-test-fixes
+git -C "$R" diff petafab upstream-test-fixes -- src/NoGraphicsAPI.cpp | wc -l
+git -C "$R" log -1 --format=%s upstream-test-fixes
+git -C "$R" worktree list | grep -c '/.worktrees/upstream-test-fixes  *[0-9a-f]* \[upstream-test-fixes\]$'
+```
+
+Before (step 2): count `0` and no `--name-only` line. After: `based=0`, `1`, `tests/startup_failures_test.cpp` as the only path, `0`, the subject of step 7, which ends `(nga-col.45)`, and `1`.
+
+- [ ] **Step 9: Record the commit in the bd notes and clean up**
+
+```bash
+{
+    echo "Fixed on branch upstream-test-fixes (from petafab 0e1ef38), worktree .worktrees/upstream-test-fixes. Commit: $(git -C "$R" rev-parse upstream-test-fixes)."
+    echo "tests/startup_failures_test.cpp: the stub enumerate_extensions writes values[index] = {.specVersion = 1}; in place of {}. src/NoGraphicsAPI.cpp and has_name unchanged."
+    echo "Before (petafab):"
+    grep -E 'FAIL:|Startup failure|tests passed' "$B/red.ctest"
+    echo "After:"
+    grep -E 'Startup failure|tests passed' "$B/green.ctest"
+    echo "Revert-the-fix mutant (mutate.sh --head tests/startup_failures_test.cpp): $(head -1 "$B/mutate.txt")"
+} > "$B/note.txt"
+( cd "$R" && bd note nga-col.45 --file "$B/note.txt" ) && echo note45=ok
+( cd "$R" && bd note nga-col.43.14 --file "$B/note.txt" ) && echo note14=ok
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+```
+
+Expected: `note45=ok`, `note14=ok`, `clean`, and no status lines. `bd show nga-col.45` then shows the commit sha, the 2 `FAIL:` lines before, `0 failures` after, and `KILLED`. The worktree and its `build-clangd` stay: Task 13 merges the branch, and the next sync replays it. No further commit.
 
 ---
 
