@@ -930,6 +930,12 @@ int lose_present_fence(const char* name, gpu::Device* device, gpu::CommandPool* 
     arm_lost(lost_operation, "vkGetFenceStatus");
     if (!strcmp(lost_operation, "vkGetFenceStatus"))
     {
+        // Without swapchain maintenance, recreation waits for the queue and never polls a present fence.
+        if (!device->swapchain_maintenance)
+        {
+            printf("SKIP: vkGetFenceStatus needs swapchain maintenance on the %s surface.\n", name);
+            return 77;
+        }
         if (!resize(device, window, {.x = window.extent.x + 16, .y = window.extent.y + 16}))
         {
             fprintf(stderr, "FAIL: the drawable extent did not follow the window resize\n");
