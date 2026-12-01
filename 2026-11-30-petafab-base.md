@@ -259,8 +259,8 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 
 ### Task 3: Replay `device-lost` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `device-lost` holds its commits on top of `petafab`, with its conflicts in `src/NoGraphicsAPI.cpp` and `tests/startup_failures_test.cpp` resolved by the adaptation rule.
 
@@ -270,10 +270,10 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 - The topic diff `git diff petafab device-lost` holds no `storage_input_output16` and no file `examples/NoGraphicsAPI_slang.cmake`.
 - Where `petafab`'s startup reporting (`1d734a6`) already reports a case that a topic commit added, that commit is dropped or narrowed, with the reason recorded.
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/startup_failures_test.cpp`
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (through the rebase; conflict in `715bbbd`, in `submit_commands`)
+- Modify: `tests/CMakeLists.txt` (through the rebase; applies with no conflict)
+- Modify: `tests/startup_failures_test.cpp` (through the rebase; conflict in `715bbbd`; `937c2d4` applies with no conflict)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/device-lost` (source: Task 1 Produces).
@@ -282,6 +282,307 @@ Append to the bd task notes: the output of step 4, the counts of steps 2 and 5, 
 **Assumptions:**
 - A1: the worktree for this topic is `.worktrees/queue-device-lost` (detached) or none: no worktree holds the branch `device-lost` (source: `git worktree list`, 2026-11-30). The task creates `.worktrees/device-lost` with `git worktree add` when none holds it.
 - A2: the topic has 2 commits on `main` (source: `git rev-list --count main..device-lost`, 2026-11-30).
+- A3: the rebase stops only at `715bbbd`, with one conflict block in `src/NoGraphicsAPI.cpp` and one in `tests/startup_failures_test.cpp`. `tests/CMakeLists.txt` and `937c2d4` apply with no conflict (source: trial rebase of `937c2d4` onto `0e1ef38` with rerere off, 2026-12-01).
+- A4: `petafab` reports a lost device at none of the 7 sites that `715bbbd` moves to `require_vk`, and `1d734a6` changes only the startup report of missing extensions (source: `git grep` of the 7 `require_vk` calls on `petafab`, `git show 1d734a6`, 2026-12-01).
+
+- [ ] **Step 1: Check the refs and make the scratch directory**
+
+```bash
+R=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$R/.worktrees/device-lost
+git -C "$R" rev-parse device-lost pre-petafab/device-lost petafab
+git -C "$R" rev-list --count main..device-lost
+git -C "$R" merge-base --is-ancestor petafab device-lost; echo "based=$?"
+git -C "$R" worktree list --porcelain | grep -cx 'branch refs/heads/device-lost'
+test -e "$W" && echo "exists: $W" || echo "absent"
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: `937c2d442f579ba7299357f82d634e072330b93a` twice, then `0e1ef38dc43bfed5015d9828d85096121b128630`, then `2`, `based=1`, `0`, `absent`, and the `B=` line. Otherwise stop and report. `based=1` is the RED value of the first acceptance criterion. Every later step uses `R`, `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Create the worktree of the topic**
+
+```bash
+git -C "$R" worktree add -q "$W" device-lost
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" status --porcelain
+```
+
+Before (step 1): `absent`. After: `device-lost`, and no status lines.
+
+- [ ] **Step 3: Measure the RED values of the third acceptance criterion**
+
+```bash
+git -C "$W" diff petafab device-lost | grep -c storage_input_output16
+git -C "$W" diff --name-only petafab device-lost | grep -cx 'examples/NoGraphicsAPI_slang.cmake'
+```
+
+Expected: `12` and `1`. The topic still sits on `main`, so its diff against `petafab` carries every difference between `main` and `petafab`. Step 10 measures the same two commands after the rebase.
+
+- [ ] **Step 4: Start the rebase**
+
+```bash
+GIT_EDITOR=true git -C "$W" rebase --onto petafab main device-lost
+git -C "$W" status --porcelain
+```
+
+Expected: the rebase stops at `Rebasing (1/2)` with `CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp`, `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp` and `error: could not apply 715bbbd... fix(vulkan): report a lost device from submit and the waits`. `tests/CMakeLists.txt` auto-merges. This clone has `rerere.enabled`, so git also prints `Recorded preimage for '<file>'` for each of the two files, or `Resolved '<file>' using previous resolution.` Either is fine: step 7 checks the result. The status prints exactly these 3 lines:
+
+```
+UU src/NoGraphicsAPI.cpp
+M  tests/CMakeLists.txt
+UU tests/startup_failures_test.cpp
+```
+
+If another file is conflicted, run `git -C "$W" rebase --abort`, then stop and report: `petafab` moved since this step was written.
+
+- [ ] **Step 5: Resolve `src/NoGraphicsAPI.cpp` in commit `715bbbd`**
+
+The conflict is the `vkQueueSubmit2` call at the end of `submit_commands`. `petafab` (`2075d4a`) gave `submit_commands` a parameter `VkFence fence = VK_NULL_HANDLE` and passes it to `vkQueueSubmit2`. The present path passes its present fence there when the device has no swapchain maintenance. The topic replaces `assert_vk` with `require_vk` on the same call. The resolution keeps `petafab`'s `fence` argument and the topic's `require_vk`.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+python3 - "$W/src/NoGraphicsAPI.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 7')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 715bbbd ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 715bbbd ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+assert ours == '    assert_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence));\n', 'the petafab side is not the one this step was written for'
+assert theirs == '    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, VK_NULL_HANDLE), "vkQueueSubmit2");\n', 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + '    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence), "vkQueueSubmit2");\n' + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Before: `3`. Then `resolved`. After: `0`. If an `AssertionError` prints, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0` and the script prints `no conflict markers`. Then go on: step 7 checks that resolution.
+
+- [ ] **Step 6: Resolve `tests/startup_failures_test.cpp` in commit `715bbbd`**
+
+`petafab` adds the function `optional_capabilities` after `pipeline_failures`. The topic adds its device-lost case at the same place: `lost_operation`, `receive_device_lost`, `arm_lost`, `lost_without_stop` and `device_lost_case`. git pairs the closing braces of the two last functions, so the block holds each side without its final `}`. The resolution keeps both: `petafab`'s function first, closed by `}` and one blank line, then the topic's functions, which the shared `}` after the block closes.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 7')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 715bbbd ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 715bbbd ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+assert s[:start].endswith('    unchanged(before);\n}\n\n'), 'the line before the block is not the end of pipeline_failures'
+assert s[end_line:].startswith('}\n\n#if defined(_WIN32)\n'), 'the line after the block is not the shared closing brace'
+assert ours.startswith('void optional_capabilities(gpu::Device* device) noexcept\n{\n') and ours.endswith('    hide_optional_features = false;\n'), 'the petafab side is not the one this step was written for'
+assert theirs.startswith('const char* lost_operation = nullptr;\n') and theirs.endswith('    fprintf(stderr, "FAIL: unknown device-lost operation %s\\n", operation);\n    return 1;\n'), 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + ours + '}\n\n' + theirs + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `3`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 7 checks it.
+
+- [ ] **Step 7: Check both resolutions against the old commit**
+
+```bash
+git -C "$W" add src/NoGraphicsAPI.cpp tests/startup_failures_test.cpp
+git -C "$W" status --porcelain
+diff --old-line-format='< %L' --new-line-format='> %L' --unchanged-line-format='' \
+     <(git -C "$W" show --format= 715bbbd | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ')
+```
+
+Before the `git add`, the index holds the two files as unmerged, and the comparison prints far more lines. After: the status prints `M  src/NoGraphicsAPI.cpp`, `M  tests/CMakeLists.txt` and `M  tests/startup_failures_test.cpp`, and the comparison prints exactly these 4 lines, the old ones marked `<` and the replayed ones `>`:
+
+```
+< -    assert_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, VK_NULL_HANDLE));
+< +    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, VK_NULL_HANDLE), "vkQueueSubmit2");
+> -    assert_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence));
+> +    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence), "vkQueueSubmit2");
+```
+
+Every other added and removed line of the replayed commit equals one of `715bbbd`, in all three files. The only change to the fix is `petafab`'s `fence` argument. If the comparison prints anything else, do not commit: run `git -C "$W" rebase --abort`, then stop and report the output.
+
+- [ ] **Step 8: Commit the resolved commit and finish the rebase**
+
+```bash
+cat > "$B/msg1" <<'EOF'
+fix(vulkan): report a lost device from submit and the waits
+
+submit, wait_timeline, read_timestamps, wait_idle and the presentation
+fence and semaphore waits used assert_vk. That never calls the error
+callback, aborts in debug builds and ignores the failure under NDEBUG,
+so a release build kept running on a lost device. require_vk reports
+the failure as fatal and stops in every build, as the acquire and
+present paths already do.
+
+test_startup_failures --device-lost <vkFunction> injects
+VK_ERROR_DEVICE_LOST at the headless sites.
+
+Replayed onto petafab (nga-col.43.3). Resolved src/NoGraphicsAPI.cpp:
+petafab gives submit_commands a VkFence fence parameter and passes it
+to vkQueueSubmit2 in place of VK_NULL_HANDLE. The resolution keeps
+petafab's fence argument and reports the result through require_vk.
+Resolved tests/startup_failures_test.cpp: petafab adds
+optional_capabilities after pipeline_failures, where this commit adds
+the device-lost case. The resolution keeps both, petafab's function
+first.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01XFn3qXaiFmpUoC3GCLW95y
+EOF
+git -C "$W" commit -F "$B/msg1"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+The message is the original message of `715bbbd` with one paragraph added before its trailers. Expected: the commit prints `[detached HEAD <sha>] fix(vulkan): report a lost device from submit and the waits`. The rebase applies `(2/2)` with no conflict and prints `Successfully rebased and updated refs/heads/device-lost.` Then no status lines, and `device-lost`. A conflict at `(2/2)`: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 9: Compare the replayed commits with the old ones**
+
+```bash
+git -C "$W" merge-base --is-ancestor petafab device-lost; echo "based=$?"
+git -C "$W" log --oneline petafab..device-lost
+git -C "$W" range-diff main..pre-petafab/device-lost petafab..device-lost > "$B/range-diff.txt"
+grep -E '^[0-9-]+: ' "$B/range-diff.txt"
+pm() { git -C "$W" show --format= "$1" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+diff --old-line-format='< %L' --new-line-format='> %L' --unchanged-line-format='' <(pm 715bbbd) <(pm device-lost~1) > "$B/pair1.diff"; echo "pair1=$?"
+cat "$B/pair1.diff"
+if diff <(pm 937c2d4) <(pm device-lost) > /dev/null; then echo "same 937c2d4"; else echo "FAIL: 937c2d4 changed"; fi > "$B/pair2.txt"
+cat "$B/pair2.txt"
+git -C "$W" diff --stat petafab device-lost | tail -1
+git -C "$W" diff --stat main pre-petafab/device-lost | tail -1
+```
+
+Before (step 1): `based=1`. After: `based=0`. The log prints 2 lines, newest first: `test(vulkan): skip the timestamp device-lost case without timestamps` and `fix(vulkan): report a lost device from submit and the waits`. The range-diff pairs both commits: `1:  715bbbd ! 1:  <sha> fix(vulkan): report a lost device from submit and the waits` and `2:  937c2d4 = 2:  <sha> test(vulkan): skip the timestamp device-lost case without timestamps`. The `!` comes from the `fence` argument, from moved context and from the paragraph added to the message. `pair1=1`, and `$B/pair1.diff` holds the same 4 lines as step 7. Then `same 937c2d4`. The two `--stat` lines are equal: `3 files changed, 104 insertions(+), 12 deletions(-)`. Any other pair diff, a `FAIL:` line or two different `--stat` lines mean that the replay changed the fix: stop and report.
+
+- [ ] **Step 10: Check the third and the fourth acceptance criteria**
+
+```bash
+git -C "$W" diff petafab device-lost | grep -c storage_input_output16
+git -C "$W" diff --name-only petafab device-lost | grep -cx 'examples/NoGraphicsAPI_slang.cmake'
+git -C "$W" diff --name-only petafab device-lost
+P='require_vk\(vk(QueueSubmit2|WaitSemaphores|GetQueryPoolResults|DeviceWaitIdle|WaitForFences)\(|require_vk\(result, "vkGetFenceStatus"\)'
+git -C "$W" grep -cE "$P" petafab -- src/NoGraphicsAPI.cpp; echo "petafab_sites=$?"
+git -C "$W" grep -cE "$P" device-lost -- src/NoGraphicsAPI.cpp
+git -C "$W" grep -n 'assert_vk(vkQueueWaitIdle' device-lost -- src/NoGraphicsAPI.cpp | tee "$B/gap.txt"
+```
+
+Before (step 3): `12` and `1`. After: `0` and `0`. Then the 3 names `src/NoGraphicsAPI.cpp`, `tests/CMakeLists.txt`, `tests/startup_failures_test.cpp`. The `petafab` grep prints nothing and `petafab_sites=1`, and the `device-lost` grep prints `device-lost:src/NoGraphicsAPI.cpp:7`. So `petafab`, `1d734a6` included, reports a lost device at none of the 7 sites of `715bbbd`, and no commit is dropped or narrowed. The last command prints one line, `device-lost:src/NoGraphicsAPI.cpp:<line>:        assert_vk(vkQueueWaitIdle(device->queues[0].queue));`. That is `petafab`'s `retire_swapchain_handle` (`fc868bb`), a wait that the topic does not cover. By the Global Constraint "Fix the replay, add no feature", this task does not fix it: step 15 records it for a bead.
+
+- [ ] **Step 11: Run `test_startup_failures` in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target NoGraphicsAPI test_startup_failures > "$B/dbg.build" 2>&1; echo build=$?
+timeout -k 5 400 ctest --test-dir "$B/dbg" -R '^test_startup_failures' --timeout 120 -V > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'Test +#[0-9]+: ' "$B/dbg.ctest"
+grep -E '^[0-9]+: FAIL: ' "$B/dbg.ctest" | grep -cvE '^[0-9]+: FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \['
+grep -cE '^[0-9]+: FAIL: (available and optional extensions are omitted from the diagnostic|all missing required extensions are listed) \[' "$B/dbg.ctest"
+grep -E '^[0-9]+: (PASS|SKIP): |Startup failure returns and cleanup:|tests passed' "$B/dbg.ctest"
+```
+
+Before: `petafab` has no device-lost test (`git -C "$W" grep -c test_startup_failures_device_lost_ petafab -- tests/CMakeLists.txt` prints nothing), so on `petafab` the same `ctest -R` selects only `test_startup_failures`. After: `cfg=ok`, `build=0`, and `ctest=8`, because `test_startup_failures` fails on the 2 inherited checks of nga-col.45. The test list prints 5 lines, each with its own `<i>/5 Test #<n>:` prefix: `test_startup_failures` with `***Failed`, then `test_startup_failures_device_lost_vkQueueSubmit2`, `_vkWaitSemaphores`, `_vkGetQueryPoolResults` and `_vkDeviceWaitIdle`, each `Passed`. The count of other `FAIL:` lines is `0`, and the count of the 2 inherited ones is `2`. The last grep prints `<n>: Startup failure returns and cleanup: 2 failures`, the 4 lines `<n>: PASS: <operation> reports a lost device as fatal`, `The following tests passed:` and `80% tests passed, 1 tests failed out of 5`. By the Global Constraint "Inherited failure", this is a pass. A third `FAIL:` line, a device-lost test that did not pass, or a `SKIP:` line: stop and report it.
+
+- [ ] **Step 12: Run the four device-lost cases in a Release build**
+
+`require_vk` matters most where `assert_vk` is a no-op, so the cases run under `NDEBUG` too.
+
+```bash
+cmake -S "$W" -B "$B/rel" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_startup_failures > "$B/rel.build" 2>&1; echo build=$?
+for op in vkQueueSubmit2 vkWaitSemaphores vkGetQueryPoolResults vkDeviceWaitIdle; do "$B/rel/tests/test_startup_failures" --device-lost "$op"; echo "$op=$?"; done > "$B/rel.cases" 2>&1
+cat "$B/rel.cases"
+```
+
+Expected: `cfg=ok`, `build=0`, then 8 lines: `PASS: vkQueueSubmit2 reports a lost device as fatal`, `vkQueueSubmit2=0`, and the same pair for `vkWaitSemaphores`, `vkGetQueryPoolResults` and `vkDeviceWaitIdle`. A `FAIL:` line or an exit status other than 0: stop and report it.
+
+- [ ] **Step 13: Prove that the Release case sees the resolved submit line**
+
+The mutant puts `petafab`'s `assert_vk` back on the `vkQueueSubmit2` call that step 5 resolved. Under `NDEBUG` the call then ignores the lost device, and the case reports that `submit` returned. Give the Bash call a 600000 ms timeout.
+
+```bash
+( cd "$W" && bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/rel --target test_startup_failures > /dev/null && $B/rel/tests/test_startup_failures --device-lost vkQueueSubmit2" \
+    --expect '^FAIL: vkQueueSubmit2 returned after a lost device without a fatal report$' \
+    --edit src/NoGraphicsAPI.cpp '    require_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence), "vkQueueSubmit2");' \
+    '    assert_vk(vkQueueSubmit2(queue->queue, 1, &submit_info, fence));' ) > "$B/mutate.txt" 2>&1
+echo "mutate=$?"
+cat "$B/mutate.txt"
+git -C "$W" status --porcelain
+```
+
+Expected: `mutate=0`, the first line of `$B/mutate.txt` is `KILLED`, the lines that match `--expect` include `FAIL: vkQueueSubmit2 returned after a lost device without a fatal report`, and the status prints nothing, because `mutate.sh` put the file back. The mutant run built the last binary in `$B/rel`, so no later step uses that build. `SURVIVED` or `WRONG REASON` means that the Release case does not see the submit line: stop and report. For any other first line, follow the verdicts of `mutate.sh` in the `writing-plans` skill, § Remember.
+
+- [ ] **Step 14: Give the new worktree its compile database**
+
+`CLAUDE.md`, "clangd": a new worktree gets its own `compile_commands.json`.
+
+```bash
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+( cd "$W" && cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json ); echo "clangd=$?"
+test -s "$W/compile_commands.json" && echo "db=ok"
+git -C "$W" status --porcelain
+```
+
+Before: the new worktree has no `compile_commands.json`. After: `clangd=0`, `db=ok`, and no status lines, because `.gitignore` ignores `/build*/` and `/compile_commands.json`.
+
+- [ ] **Step 15: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 3: device-lost replayed onto petafab. New tip: $(git -C "$W" rev-parse device-lost). New worktree: $W, with its compile database."
+    echo "Conflicts: 715bbbd only. src/NoGraphicsAPI.cpp: petafab (2075d4a) gives submit_commands a VkFence fence parameter and passes it to vkQueueSubmit2; the resolution keeps the fence and reports the result through require_vk. tests/startup_failures_test.cpp: petafab's optional_capabilities and the topic's device-lost case both insert after pipeline_failures; both kept, petafab's first. tests/CMakeLists.txt and 937c2d4 applied with no conflict."
+    echo "Changed: 715bbbd, by petafab's fence argument of vkQueueSubmit2 only (pair diff below). 937c2d4 is unchanged."
+    echo "Dropped or narrowed: none. petafab, 1d734a6 included, reports a lost device at none of the 7 sites of 715bbbd: git grep of the 7 require_vk calls prints nothing on petafab and 7 on device-lost. 1d734a6 changes only the startup report of missing extensions."
+    echo "Topic diff against petafab: 0 lines with storage_input_output16 (before the rebase 12), no examples/NoGraphicsAPI_slang.cmake (before 1)."
+    echo "GAP, for a bead under nga-col (Global Constraint 'Fix the replay, add no feature'; not fixed here): petafab's retire_swapchain_handle (fc868bb) waits with assert_vk(vkQueueWaitIdle(device->queues[0].queue)) when the device has no swapchain maintenance. vkQueueWaitIdle can return VK_ERROR_DEVICE_LOST, and assert_vk aborts in debug builds and ignores it under NDEBUG. main has no such call, so the topic does not cover it. Site: $(cat "$B/gap.txt")"
+    echo "range-diff main..pre-petafab/device-lost petafab..device-lost:"
+    cat "$B/range-diff.txt"
+    echo "Added and removed lines, 715bbbd against its replay:"
+    cat "$B/pair1.diff"
+    cat "$B/pair2.txt"
+    echo "Debug ctest -R '^test_startup_failures' (the 2 FAIL lines are the inherited checks of nga-col.45):"
+    grep -E 'Test +#[0-9]+: |^[0-9]+: (FAIL|PASS): |tests passed' "$B/dbg.ctest"
+    echo "Release, the four --device-lost cases:"
+    cat "$B/rel.cases"
+    echo "Release mutant, assert_vk back on vkQueueSubmit2: $(head -1 "$B/mutate.txt")"
+} > "$B/note.txt"
+( cd "$R" && bd note nga-col.43.3 --file "$B/note.txt" )
+```
+
+Expected: `bd note` exits 0. `bd show nga-col.43.3` then shows the note with the range-diff, the 4-line pair diff, `same 937c2d4`, the GAP line and `KILLED`. Name the GAP line in the final report of the task, so that the orchestrator files the bead. No commit: the rebase wrote the commits.
+
+- [ ] **Step 16: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+Expected: `clean`, no status lines, and `device-lost`. The worktree `.worktrees/device-lost` stays: it is the topic's worktree from now on.
 
 ---
 
