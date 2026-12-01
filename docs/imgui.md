@@ -11,6 +11,7 @@ The backend links the imgui target that the cache variable `NOGRAPHICSAPI_IMGUI_
 Define that target before you add NoGraphicsAPI. If the target does not exist, configure fails.
 The tests and examples of this repository fetch Dear ImGui v1.93.0-docking when the target does not exist.
 The backend is Vulkan only, because it embeds SPIR-V. With the option `ON`, configure fails on Apple platforms.
+The embedded SPIR-V is the descriptor-heap module only, so the backend needs `VK_EXT_descriptor_heap`. On a device that uses the descriptor-buffer path, its pipeline creation fails (nga-col.47).
 Do not define `IMGUI_USE_BGRA_PACKED_COLOR`. The shader reads `ImDrawVert::col` as RGBA8, and the backend does not compile with that define.
 
 ## Frame
@@ -109,7 +110,8 @@ After you change the shader, run [`tools/write_imgui_spirv.py`](../tools/write_i
 It uses `slangc` and `spirv-val` from `PATH`, or the paths of `--slangc` and `--spirv-val`.
 It takes the flags from [`examples/NoGraphicsAPI_slang_flags.txt`](../examples/NoGraphicsAPI_slang_flags.txt).
 [`cmake/NoGraphicsAPI_slang_flags.cmake`](../cmake/NoGraphicsAPI_slang_flags.cmake) reads the same file into the CMake variables
-`NOGRAPHICSAPI_SLANG_FLAGS_common`, `NOGRAPHICSAPI_SLANG_FLAGS_spirv` and `NOGRAPHICSAPI_SLANG_FLAGS_spirv_val`, for shader rules of your own.
+`NOGRAPHICSAPI_SLANG_FLAGS_common`, `NOGRAPHICSAPI_SLANG_FLAGS_spirv` and `NOGRAPHICSAPI_SLANG_FLAGS_spirv_val`.
+The tests and examples include it. For shader rules of your own, include `cmake/NoGraphicsAPI_slang_flags.cmake` of the NoGraphicsAPI source tree in your project.
 `NoGraphicsAPI_compile_slang` of `cmake/NoGraphicsAPIShaders.cmake` keeps upstream's flags, so the example shaders do not use the file.
 The test `test_imgui_spirv_embedded` runs the script with `--check`. The test fails when the header differs from a fresh compile.
 It skips when `slangc` is not the version that the header records.
