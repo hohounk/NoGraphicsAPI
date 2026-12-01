@@ -1271,8 +1271,8 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 
 ### Task 9: Replay `imgui-backend` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `imgui-backend` holds its commits on top of `petafab`. Its Slang build moves to a fork file `cmake/NoGraphicsAPI_slang_flags.cmake` that includes upstream's `cmake/NoGraphicsAPIShaders.cmake`, and its roots honor `DeviceCaps::root_alignment`.
 
@@ -1286,17 +1286,18 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 - `utility/src/imgui_impl_nographicsapi.cpp` allocates each root with `BumpAllocator::allocate_root`, and the backend's `BumpAllocator` gets `DeviceCaps::root_alignment`.
 - With `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON`, `ctest -R '^test_(imgui_|root_layouts)'` passes in a Debug build of the topic.
 
-**Files (expected):**
+**Files:**
+- Modify: `tests/CMakeLists.txt` (the conflict of `845de84` in the rebase, then the include line)
+- Modify: `examples/NoGraphicsAPI_slang.cmake` (stays deleted: the conflict of `932ed24` in the rebase)
 - Create: `cmake/NoGraphicsAPI_slang_flags.cmake`
-- Modify: `tests/CMakeLists.txt`
 - Modify: `examples/CMakeLists.txt`
+- Modify: `examples/NoGraphicsAPI_slang_flags.txt` (first line only)
+- Modify: `tools/write_imgui_spirv.py` (comment only)
+- Modify: `tools/write_imgui_spirv_test.py`
+- Modify: `docs/imgui.md`
 - Modify: `utility/src/imgui_impl_nographicsapi.cpp`
 - Modify: `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`
-- Modify: `docs/imgui.md`
 - Modify: `tests/imgui_backend_test.cpp`
-- Modify: `tools/write_imgui_spirv.py` (comments only)
-- Modify: `tools/check_root_layouts.py` (comments only)
-- Modify: `examples/NoGraphicsAPI_slang_flags.txt` (first line only)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/imgui-backend` (source: Task 1 Produces). `NoGraphicsAPI_compile_slang`, `NOGRAPHICSAPI_SLANGC`, `NOGRAPHICSAPI_SPIRV_VAL` from `cmake/NoGraphicsAPIShaders.cmake` (source: existing on `petafab`, `2075d4a`). `BumpAllocator(GpuCpuRange<byte> storage, uint64 root_alignment = 256)`, `GpuCpuRange<byte> BumpAllocator::allocate_root(uint64 byte_size)`, `DeviceCaps::root_alignment` (source: existing on `petafab`, `d6e671b`).
@@ -1306,6 +1307,553 @@ Expected: `note=0` and no status lines. Add the ctest lines of step 14 with a se
 - A1: the worktree `.worktrees/imgui-backend` holds `imgui-backend` (source: `git worktree list`, 2026-11-30).
 - A2: the backend writes its roots with `bump.allocate<ImGuiNgaRoot>()` in `utility/src/imgui_impl_nographicsapi.cpp` (source: code-reality review of the spec, 2026-11-30).
 - A3: on `pre-petafab/imgui-backend`, `examples/NoGraphicsAPI_slang.cmake` reads `examples/NoGraphicsAPI_slang_flags.txt` and sets the three `NOGRAPHICSAPI_SLANG_FLAGS_*` variables (source: zoom-out review of the spec, 2026-11-30).
+- A4: the topic has 28 commits on `main`, and `git cherry -v petafab pre-petafab/imgui-backend` lists none as covered. A trial rebase onto `0e1ef38` with `rerere.enabled=false` stops twice: at `845de84` in `tests/CMakeLists.txt`, where `petafab` and the topic each add a block at the end of the file, and at `932ed24` on `examples/NoGraphicsAPI_slang.cmake` (modify/delete). The other 26 commits replay as `=` pairs of the range-diff (source: task specifier, trial rebase, 2026-12-01).
+- A5: `FlagsFileTest.test_no_tool_holds_a_copy_of_a_flag` of `tools/write_imgui_spirv_test.py` scans every `tools/*.py`. On `petafab` that includes upstream's `tools/compile_shader.py`, which holds flag literals such as `'-fvk-use-c-layout'`, so `test_imgui_spirv_check` fails after the rebase. The acceptance criteria do not freeze `tools/write_imgui_spirv_test.py`, so the task exempts `compile_shader.py` there (source: task specifier, trial run, 2026-12-01).
+- A6: upstream's `cmake/NoGraphicsAPIShaders.cmake` runs `find_program` for `NOGRAPHICSAPI_SLANGC` and `NOGRAPHICSAPI_SPIRV_VAL` only inside `NoGraphicsAPI_compile_slang`. `experiments/path-trace-triangle/CMakeLists.txt` reads both variables at configure time and calls no `NoGraphicsAPI_compile_slang`, so the fork file runs the same two `find_program` calls when it is included (source: `git show 0e1ef38:cmake/NoGraphicsAPIShaders.cmake`, task specifier, 2026-12-01).
+- A7: on `0e1ef38`, `emit_root_pointer` in `src/NoGraphicsAPI.cpp` asserts that each root address is a multiple of `DeviceCaps::root_alignment`. The RTX 3090 of this host reports `minUniformBufferOffsetAlignment` 64. In a trial Debug build of the replayed topic, 9 of the 13 `test_imgui_backend_*` cases abort on that assert before the fix (source: task specifier, trial run, 2026-12-01).
+- A8: the `BumpAllocator` of the backend belongs to the caller: `UpdateTextures` and `RenderDrawData` take `gpu::BumpAllocator& bump`. So `DeviceCaps::root_alignment` goes to the three constructions in `tests/imgui_backend_test.cpp`, and the header comment and `docs/imgui.md` tell the caller to pass it (source: `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h` on `pre-petafab/imgui-backend`).
+- A9: `tools/check_root_layouts.py` holds no comment that names `NoGraphicsAPI_slang.cmake` (source: `git grep -n NoGraphicsAPI_slang pre-petafab/imgui-backend -- tools/`, which prints lines of `tools/write_imgui_spirv.py` only). The task leaves it unchanged.
+
+Each bash block that uses `W` sets it. Each bash block after step 2 that uses `B` sets it to the path that step 2 printed: the line `B=${B:?...}` stops the step when `B` is empty. Give each step that builds or runs tests a 600000 ms timeout.
+
+- [ ] **Step 1: Check the worktree and the refs**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse imgui-backend pre-petafab/imgui-backend petafab
+git -C "$W" rev-list --count main..imgui-backend
+git -C "$W" merge-base --is-ancestor petafab imgui-backend; echo "ancestor=$?"
+git -C "$W" diff --stat 0e1ef38dc43bfed5015d9828d85096121b128630 petafab -- cmake/NoGraphicsAPIShaders.cmake tools/compile_shader.py src/NoGraphicsAPI.cpp utility/
+```
+
+Expected: no status lines, `imgui-backend`, then `7aa21ac30042942616f46a151074de28e3326ecf` twice and `0e1ef38dc43bfed5015d9828d85096121b128630`, then `28`, `ancestor=1`, and no diff stat line. Otherwise stop and report: the topic or `petafab` moved, and the conflicts of steps 3 to 5 and the flag list of step 11 were measured on these shas.
+
+- [ ] **Step 2: Make the scratch directory and record the flag values of the old file**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=$(mktemp -d /tmp/nga-petafab.XXXX)
+test -d /tmp/imgui-ref/src || git clone -q --depth 1 --branch v1.93.0-docking https://github.com/ocornut/imgui.git /tmp/imgui-ref/src
+git -C /tmp/imgui-ref/src rev-parse HEAD
+mkdir -p "$B/old/examples" "$B/probe"
+for f in NoGraphicsAPI_slang.cmake NoGraphicsAPI_slang_flags.txt; do
+    git -C "$W" show "pre-petafab/imgui-backend:examples/$f" > "$B/old/examples/$f"
+done
+cat > "$B/probe/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.25)
+project(nga_flags_probe NONE)
+include(${NGA_FLAGS_FILE})
+foreach(flag_name IN ITEMS common spirv spirv_val)
+    message(STATUS "probe ${flag_name}=${NOGRAPHICSAPI_SLANG_FLAGS_${flag_name}}")
+endforeach()
+message(STATUS "probe slangc=${NOGRAPHICSAPI_SLANGC} spirv-val=${NOGRAPHICSAPI_SPIRV_VAL}")
+EOF
+cmake -S "$B/probe" -B "$B/probe-old" "-DNGA_FLAGS_FILE=$B/old/examples/NoGraphicsAPI_slang.cmake" > "$B/probe-old.log" 2>&1; echo "cfg=$?"
+grep -- '-- probe ' "$B/probe-old.log" | tee "$B/flags-old.txt"
+echo "B=$B"
+```
+
+Expected: `b916186e66aa3c02b72c6ca17455516512ed8049`, `cfg=0`, then these 4 lines:
+
+```
+-- probe common=-fvk-use-c-layout;-matrix-layout-row-major
+-- probe spirv=-target;spirv;-profile;spirv_1_5;-emit-spirv-directly;-fvk-use-entrypoint-name;-capability;spvDescriptorHeapEXT
+-- probe spirv_val=--target-env;vulkan1.4;--scalar-block-layout
+-- probe slangc=/usr/bin/slangc spirv-val=/usr/bin/spirv-val
+```
+
+These are the values of the three variables on `pre-petafab/imgui-backend`. Keep `B` for every later step.
+
+- [ ] **Step 3: Start the rebase**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+cd "$W"
+GIT_EDITOR=true git rebase --onto petafab main imgui-backend
+git diff --name-only --diff-filter=U
+```
+
+Expected: the rebase stops at commit 1 of 28, with `CONFLICT (content): Merge conflict in tests/CMakeLists.txt` and `Could not apply 845de84... # feat(imgui): ImGui backend target, shader and Init/Shutdown (nga-col.16)`. The last command prints `tests/CMakeLists.txt`.
+
+If the rebase stops at another commit or on another file, run `git -C "$W" rebase --abort`, then stop and report the commit and the files.
+
+- [ ] **Step 4: Resolve `845de84`: keep both blocks, `petafab`'s first**
+
+`petafab` adds a loop at the end of `tests/CMakeLists.txt` that gives each shared test shader one build target. The commit adds the `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND` block at the same place. The resolution keeps the loop, one empty line, then the ImGui block. When rerere replayed a resolution and the file has no markers, the script only checks that shape.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cd "$W"
+grep -cE '^(<<<<<<< |=======$|>>>>>>> )' tests/CMakeLists.txt
+python3 - tests/CMakeLists.txt <<'EOF'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+text = path.read_text()
+lines = text.split("\n")
+starts = [i for i, line in enumerate(lines) if line.startswith("<<<<<<< ")]
+bases = [i for i, line in enumerate(lines) if line.startswith("||||||| ")]
+middles = [i for i, line in enumerate(lines) if line == "======="]
+ends = [i for i, line in enumerate(lines) if line.startswith(">>>>>>> ")]
+if starts or middles or ends or bases:
+    assert len(starts) == len(middles) == len(ends) == 1 and not bases, (starts, bases, middles, ends)
+    assert starts[0] < middles[0] < ends[0]
+    assert lines[starts[0] + 1].startswith("# Shared shader outputs need one build owner"), lines[starts[0] + 1]
+    assert lines[middles[0] + 1] == "if(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND)", lines[middles[0] + 1]
+    lines[middles[0]] = ""
+    del lines[ends[0]]
+    del lines[starts[0]]
+    text = "\n".join(lines)
+    path.write_text(text)
+    print("resolved by hand")
+else:
+    print("no markers: rerere replayed a resolution")
+assert text.count("    endforeach()\nendforeach()\n\nif(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND)\n") == 1, "petafab's loop is not followed by the ImGui block"
+assert text.endswith("    set_tests_properties(test_imgui_spirv_embedded PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)\nendif()\n"), text[-200:]
+print("shape ok")
+EOF
+grep -cE '^(<<<<<<< |=======$|>>>>>>> )' tests/CMakeLists.txt
+git add tests/CMakeLists.txt
+python3 - 845de84 "$B/msg-845de84.txt" <<'EOF'
+import subprocess
+import sys
+
+sha, out = sys.argv[1], sys.argv[2]
+message = subprocess.run(["git", "log", "-1", "--format=%B", sha], check=True, capture_output=True, text=True).stdout.rstrip("\n")
+body, separator, trailers = message.rpartition("\n\n")
+assert separator and trailers.startswith("Co-Authored-By: "), trailers
+paragraph = ("Replay onto petafab (nga-col.43.9): tests/CMakeLists.txt conflicted at\n"
+             "its end, where petafab adds the loop that gives each shared test shader\n"
+             "one build target. The resolution keeps both blocks: petafab's loop\n"
+             "first, then the ImGui test block.")
+with open(out, "w") as stream:
+    stream.write(body + "\n\n" + paragraph + "\n\n" + trailers + "\n")
+print("message written")
+EOF
+git commit -q -F "$B/msg-845de84.txt"
+GIT_EDITOR=true git rebase --continue
+git diff --name-only --diff-filter=U
+```
+
+Before the script: `3`. Then `resolved by hand` (or `no markers: rerere replayed a resolution`, with the first count `0`), `shape ok`, and after the script: `0`. Then `message written`. The rebase goes on and stops at commit 19 of 28, with `CONFLICT (modify/delete): examples/NoGraphicsAPI_slang.cmake deleted in HEAD and modified in 932ed24` and `Could not apply 932ed24... # build(imgui): one Slang flag file for CMake and write_imgui_spirv.py (nga-col.21)`. The last command prints `examples/NoGraphicsAPI_slang.cmake`.
+
+If an assert of the script fires, the conflict is not the one that the trial met: run `git rebase --abort`, then stop and report the assert. If the rebase stops anywhere else, run `git rebase --abort`, then stop and report.
+
+- [ ] **Step 5: Resolve `932ed24`: the file stays deleted**
+
+`petafab` deletes `examples/NoGraphicsAPI_slang.cmake` (`2075d4a`), and the adaptation rule forbids putting it back. The commit keeps its other changes. The flag parsing that it added to the deleted file comes back in the fork file of step 8, committed in step 11.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cd "$W"
+git status --porcelain examples/NoGraphicsAPI_slang.cmake
+git rm -q examples/NoGraphicsAPI_slang.cmake
+git diff --cached --name-only
+python3 - 932ed24 "$B/msg-932ed24.txt" <<'EOF'
+import subprocess
+import sys
+
+sha, out = sys.argv[1], sys.argv[2]
+message = subprocess.run(["git", "log", "-1", "--format=%B", sha], check=True, capture_output=True, text=True).stdout.rstrip("\n")
+body, separator, trailers = message.rpartition("\n\n")
+assert separator and trailers.startswith("Co-Authored-By: "), trailers
+paragraph = ("Replay onto petafab (nga-col.43.9): petafab deletes\n"
+             "examples/NoGraphicsAPI_slang.cmake (2075d4a), which this commit\n"
+             "modified. The file stays deleted. The flag parsing that this commit\n"
+             "added to it moves to cmake/NoGraphicsAPI_slang_flags.cmake in a later\n"
+             "commit of this replay, and NoGraphicsAPI_compile_slang keeps upstream's\n"
+             "flags.")
+with open(out, "w") as stream:
+    stream.write(body + "\n\n" + paragraph + "\n\n" + trailers + "\n")
+print("message written")
+EOF
+git commit -q -F "$B/msg-932ed24.txt"
+GIT_EDITOR=true git rebase --continue
+git log --oneline petafab..imgui-backend | wc -l
+git ls-files examples/NoGraphicsAPI_slang.cmake | wc -l
+```
+
+Expected: `DU examples/NoGraphicsAPI_slang.cmake`, then these 5 staged files:
+
+```
+docs/imgui.md
+examples/NoGraphicsAPI_slang_flags.txt
+tests/CMakeLists.txt
+tools/write_imgui_spirv.py
+tools/write_imgui_spirv_test.py
+```
+
+Then `message written`, `Successfully rebased and updated refs/heads/imgui-backend.`, `28` and `0`. If the rebase stops again, run `git rebase --abort`, then stop and report the commit and the files.
+
+- [ ] **Step 6: Compare the replayed commits with the old ones**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+git -C "$W" range-diff main..pre-petafab/imgui-backend petafab..imgui-backend > "$B/range-diff-replay.txt"
+grep -cE '^ *[0-9]+: +[0-9a-f]+ = ' "$B/range-diff-replay.txt"
+grep -E '^ *[0-9]+: +[0-9a-f]+ ! ' "$B/range-diff-replay.txt"
+git -C "$W" rerere status
+git -C "$W" diff petafab imgui-backend -- src/NoGraphicsAPIMetal.mm | wc -l
+```
+
+Expected: `26`, then two lines, pair `1:  845de84 !` and pair `19:  932ed24 !`. Pair 1 differs in the context of its `tests/CMakeLists.txt` hunk and in the new message paragraph. Pair 19 loses its hunks of `examples/NoGraphicsAPI_slang.cmake` and gains the paragraph. Read both pairs in `$B/range-diff-replay.txt`: any other changed `+` or `-` line means that the replay changed the topic. Then stop and report. `git rerere status` prints nothing. The last command prints `0`: the two Metal commits `61130df` and `fcdac47` (nga-col.31) replayed with no conflict and cancel each other.
+
+- [ ] **Step 7: Measure the RED values on the replayed topic**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON \
+    -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_imgui_backend > "$B/dbg.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_(imgui_|root_layouts)' --timeout 120 --output-on-failure > "$B/red.ctest" 2>&1
+grep -E 'tests passed|\*\*\*' "$B/red.ctest"
+grep -c 'caps.root_alignment == 0' "$B/red.ctest"
+cmake -S "$B/probe" -B "$B/probe-red" "-DNGA_FLAGS_FILE=$W/cmake/NoGraphicsAPI_slang_flags.cmake" > "$B/probe-red.log" 2>&1; echo "cfg=$?"
+grep -- '-- probe ' "$B/probe-red.log" | diff -q "$B/flags-old.txt" - > /dev/null; echo "differs=$?"
+```
+
+Expected: `cfg=ok` and `build=0`. The ctest lines show `Subprocess aborted***Exception` for the 9 cases `test_imgui_backend_golden`, `_scissor`, `_srgb`, `_scale`, `_empty_callback`, `_sampler`, `_user_texture`, `_dense_update` and `_record_time`, `***Skipped` for `test_imgui_spirv_embedded` (the header records slangc 2026.18.3), `***Failed` for `test_imgui_spirv_check`, and `38% tests passed, 10 tests failed out of 16`. The count of the root assert is `9`. The probe prints `cfg=1` and `differs=1`: the fork file does not exist yet.
+
+If the count of the root assert is `0` and the 9 cases pass, the selected device has `root_alignment` 16. Record that in the notes of step 17 and go on: steps 13 to 15 still apply.
+
+- [ ] **Step 8: Create the fork file `cmake/NoGraphicsAPI_slang_flags.cmake`**
+
+Write this exact content to `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend/cmake/NoGraphicsAPI_slang_flags.cmake` with the Write tool:
+
+```cmake
+# The fork's Slang flags, for shader rules outside NoGraphicsAPI_compile_slang, which keeps upstream's flags.
+# It reads examples/NoGraphicsAPI_slang_flags.txt, which tools/write_imgui_spirv.py and tools/check_root_layouts.py also read,
+# into NOGRAPHICSAPI_SLANG_FLAGS_common, NOGRAPHICSAPI_SLANG_FLAGS_spirv and NOGRAPHICSAPI_SLANG_FLAGS_spirv_val.
+include(${CMAKE_CURRENT_LIST_DIR}/NoGraphicsAPIShaders.cmake)
+
+find_program(NOGRAPHICSAPI_SLANGC NAMES slangc REQUIRED)
+if(NOT APPLE)
+    find_program(NOGRAPHICSAPI_SPIRV_VAL NAMES spirv-val REQUIRED)
+endif()
+
+set(NOGRAPHICSAPI_SLANG_FLAGS_FILE ${CMAKE_CURRENT_LIST_DIR}/../examples/NoGraphicsAPI_slang_flags.txt)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${NOGRAPHICSAPI_SLANG_FLAGS_FILE})
+file(STRINGS ${NOGRAPHICSAPI_SLANG_FLAGS_FILE} flag_lines REGEX "^[a-z-]+ ")
+foreach(flag_line IN LISTS flag_lines)
+    string(REGEX MATCH "^([a-z-]+) (.*)$" flag_match "${flag_line}")
+    string(REPLACE "-" "_" flag_name "${CMAKE_MATCH_1}")
+    separate_arguments(NOGRAPHICSAPI_SLANG_FLAGS_${flag_name} UNIX_COMMAND "${CMAKE_MATCH_2}")
+endforeach()
+foreach(flag_name IN ITEMS common spirv spirv_val)
+    if(NOT NOGRAPHICSAPI_SLANG_FLAGS_${flag_name})
+        message(FATAL_ERROR "${NOGRAPHICSAPI_SLANG_FLAGS_FILE} has no flag list '${flag_name}'")
+    endif()
+endforeach()
+```
+
+The file has no `include_guard`: `tests/` and `examples/` are sibling directories, and each needs its own copy of the variables. Upstream's file carries `include_guard(GLOBAL)`, so the second `include` of it does nothing.
+
+- [ ] **Step 9: Point the build, the comments, the flag test and the docs at the fork file**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+cd "$W"
+python3 - <<'EOF'
+from pathlib import Path
+
+
+def replace_once(path, old, new):
+    file = Path(path)
+    text = file.read_text()
+    assert text.count(old) == 1, (path, text.count(old))
+    file.write_text(text.replace(old, new))
+
+
+include = "include(${PROJECT_SOURCE_DIR}/cmake/NoGraphicsAPI_slang_flags.cmake)\n\n"
+for path, first in (("tests/CMakeLists.txt", "find_package(Threads REQUIRED)\n"),
+                    ("examples/CMakeLists.txt", "function(NoGraphicsAPI_add_example target)\n")):
+    file = Path(path)
+    text = file.read_text()
+    assert text.startswith(first), (path, text[:80])
+    file.write_text(include + text)
+replace_once("examples/NoGraphicsAPI_slang_flags.txt",
+             "# Slang flags of NoGraphicsAPI_compile_slang (NoGraphicsAPI_slang.cmake), tools/write_imgui_spirv.py and tools/check_root_layouts.py.\n",
+             "# Slang flags of cmake/NoGraphicsAPI_slang_flags.cmake, tools/write_imgui_spirv.py and tools/check_root_layouts.py.\n")
+replace_once("tools/write_imgui_spirv.py",
+             "    # shlex splits as separate_arguments(UNIX_COMMAND) of NoGraphicsAPI_slang.cmake does.\n",
+             "    # shlex splits as separate_arguments(UNIX_COMMAND) of cmake/NoGraphicsAPI_slang_flags.cmake does.\n")
+replace_once("tools/write_imgui_spirv_test.py",
+             '        for path in sorted(Path(__file__).resolve().parent.glob("*.py")):\n'
+             '            if path == Path(__file__).resolve():\n',
+             "        # compile_shader.py is upstream's shader packager, which keeps upstream's flags.\n"
+             '        for path in sorted(Path(__file__).resolve().parent.glob("*.py")):\n'
+             '            if path == Path(__file__).resolve() or path.name == "compile_shader.py":\n')
+replace_once("docs/imgui.md",
+             "It takes the flags from [`examples/NoGraphicsAPI_slang_flags.txt`](../examples/NoGraphicsAPI_slang_flags.txt),\n"
+             "the same file that `NoGraphicsAPI_compile_slang` reads, so the backend shader and the example shaders compile with the same flags.\n",
+             "It takes the flags from [`examples/NoGraphicsAPI_slang_flags.txt`](../examples/NoGraphicsAPI_slang_flags.txt).\n"
+             "[`cmake/NoGraphicsAPI_slang_flags.cmake`](../cmake/NoGraphicsAPI_slang_flags.cmake) reads the same file into the CMake variables\n"
+             "`NOGRAPHICSAPI_SLANG_FLAGS_common`, `NOGRAPHICSAPI_SLANG_FLAGS_spirv` and `NOGRAPHICSAPI_SLANG_FLAGS_spirv_val`, for shader rules of your own.\n"
+             "`NoGraphicsAPI_compile_slang` of `cmake/NoGraphicsAPIShaders.cmake` keeps upstream's flags, so the example shaders do not use the file.\n")
+replace_once("docs/imgui.md",
+             "the SPIR-V magic check and the flags of each command. It also fails when a script in `tools/` holds a copy of a flag of the flags file.\n",
+             "the SPIR-V magic check and the flags of each command. It also fails when a script in `tools/` holds a copy of a flag of the flags file.\n"
+             "Upstream's `tools/compile_shader.py` is exempt, because it holds upstream's flags.\n")
+print("fork file edits applied")
+EOF
+git status --porcelain
+awk 'length > 160 {print FILENAME ":" FNR}' cmake/NoGraphicsAPI_slang_flags.cmake docs/imgui.md tools/write_imgui_spirv_test.py examples/NoGraphicsAPI_slang_flags.txt
+```
+
+Expected: `fork file edits applied`, then 7 status lines: ` M docs/imgui.md`, ` M examples/CMakeLists.txt`, ` M examples/NoGraphicsAPI_slang_flags.txt`, ` M tests/CMakeLists.txt`, ` M tools/write_imgui_spirv.py`, ` M tools/write_imgui_spirv_test.py` and `?? cmake/NoGraphicsAPI_slang_flags.cmake`. The `awk` prints nothing.
+
+- [ ] **Step 10: Check the fork file and the flag test**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cmake -S "$B/probe" -B "$B/probe-new" "-DNGA_FLAGS_FILE=$W/cmake/NoGraphicsAPI_slang_flags.cmake" > "$B/probe-new.log" 2>&1; echo "cfg=$?"
+grep -- '-- probe ' "$B/probe-new.log" | diff "$B/flags-old.txt" -; echo "differs=$?"
+cd "$W" && python3 tools/write_imgui_spirv_test.py 2>&1 | tail -1
+cmake --build "$B/dbg" --target test_imgui_backend > "$B/dbg.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_(imgui_|root_layouts)' --timeout 120 --output-on-failure > "$B/a.ctest" 2>&1
+grep -E 'tests passed' "$B/a.ctest"
+grep -E 'test_imgui_spirv_check|test_root_layouts' "$B/a.ctest" | grep -E 'Passed|Failed'
+grep -c 'caps.root_alignment == 0' "$B/a.ctest"
+```
+
+Before (step 7): `cfg=1`, `differs=1`, and the flag test ends `FAILED (failures=1)`. After: `cfg=0`, no diff line, `differs=0`, and `OK`. `build=0`: the build reruns CMake, because `tests/CMakeLists.txt` changed. Then `44% tests passed, 9 tests failed out of 16`, the lines of `test_root_layouts` and `test_imgui_spirv_check` both end in `Passed`, and the count of the root assert is still `9` (the count of step 7).
+
+- [ ] **Step 11: Commit the fork file**
+
+Write `$B/msg-flags.txt` with this text, then add the attribution lines that your session carries as its last paragraph, after one empty line (Global Constraints, commit messages):
+
+```bash
+B=${B:?set B to the path that step 2 printed}
+cat > "$B/msg-flags.txt" <<'EOF'
+build(imgui): read the Slang flag file in cmake/NoGraphicsAPI_slang_flags.cmake (nga-col.43.9)
+
+petafab deletes examples/NoGraphicsAPI_slang.cmake (2075d4a). That file
+read examples/NoGraphicsAPI_slang_flags.txt into the
+NOGRAPHICSAPI_SLANG_FLAGS_* variables. The fork file
+cmake/NoGraphicsAPI_slang_flags.cmake includes upstream's
+cmake/NoGraphicsAPIShaders.cmake, finds slangc and spirv-val, and
+exports NOGRAPHICSAPI_SLANG_FLAGS_common, NOGRAPHICSAPI_SLANG_FLAGS_spirv
+and NOGRAPHICSAPI_SLANG_FLAGS_spirv_val with the values that they had.
+tests/CMakeLists.txt and examples/CMakeLists.txt include it. Upstream's
+file and tools/compile_shader.py stay unedited, so that later syncs do
+not conflict in upstream's shader code.
+
+NoGraphicsAPI_compile_slang now compiles with upstream's flags, through
+tools/compile_shader.py. They differ from the flag file:
+- Upstream adds -O3 and -g0.
+- Upstream compiles each entry twice and packages both modules into one
+  .shader file: a descriptor-heap module with
+  -capability spvDescriptorHeapEXT, and a descriptor-buffer module with
+  -DNOGRAPHICSAPI_DESCRIPTOR_BUFFER and no heap capability. The flag
+  file describes the descriptor-heap module only, written as raw SPIR-V.
+- Upstream passes -profile spirv_1_5 only when the options name no
+  -profile. The flag file always passes it.
+- Upstream runs spirv-opt with the passes of --opt-config when that
+  option is given. The flag file has no optimizer step.
+- Upstream adds -capability spvMeshShadingEXT for the mesh and
+  amplification stages. The flag file has no stage rule: the deleted
+  NoGraphicsAPI_compile_slang added that capability itself.
+The other flags are the same: -target spirv, -fvk-use-c-layout,
+-matrix-layout-row-major, -emit-spirv-directly, -fvk-use-entrypoint-name,
+and spirv-val --target-env vulkan1.4 --scalar-block-layout. Upstream's
+Metal compile passes the two flags of the common list.
+
+test_imgui_spirv_check failed on petafab: its check that no script in
+tools/ copies a flag of the flag file found the flags of
+tools/compile_shader.py, which is upstream's. The check now skips that
+script. The comments of tools/write_imgui_spirv.py and of the flag file,
+and docs/imgui.md, name the new file.
+EOF
+```
+
+Then add the attribution paragraph with the Edit tool, and commit:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cd "$W"
+git add cmake/NoGraphicsAPI_slang_flags.cmake tests/CMakeLists.txt examples/CMakeLists.txt examples/NoGraphicsAPI_slang_flags.txt \
+    tools/write_imgui_spirv.py tools/write_imgui_spirv_test.py docs/imgui.md
+git diff --cached --stat | tail -1
+git commit -q -F "$B/msg-flags.txt"
+git status --porcelain
+git log --oneline -1
+```
+
+Expected: `7 files changed`, no status line, and the subject `build(imgui): read the Slang flag file in cmake/NoGraphicsAPI_slang_flags.cmake (nga-col.43.9)`.
+
+- [ ] **Step 12: Prove that the narrowed flag check still fires**
+
+The exemption of step 9 narrows `test_no_tool_holds_a_copy_of_a_flag`. The mutant copies a flag into `tools/write_imgui_spirv.py`, which the check still scans. Run it with a 600000 ms timeout:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend && bash ~/.claude/skills/writing-plans/mutate.sh --run 'python3 tools/write_imgui_spirv_test.py' \
+    --expect '^FAIL: test_no_tool_holds_a_copy_of_a_flag' \
+    --edit tools/write_imgui_spirv.py 'VERSION_PREFIX = "// slangc "' 'VERSION_PREFIX = "// slangc "; COPY = "-fvk-use-c-layout"'
+git -C /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend status --porcelain
+```
+
+Expected: the first line is `KILLED` (exit 0), and a matched line `FAIL: test_no_tool_holds_a_copy_of_a_flag (__main__.FlagsFileTest.test_no_tool_holds_a_copy_of_a_flag)`. The status prints nothing. `SURVIVED` or `WRONG REASON` means that the exemption hides more than `compile_shader.py`: stop and report.
+
+- [ ] **Step 13: Allocate each root with `allocate_root`, and pass `root_alignment`**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+cd "$W"
+python3 - <<'EOF'
+from pathlib import Path
+
+
+def replace(path, old, new, count=1):
+    file = Path(path)
+    text = file.read_text()
+    assert text.count(old) == count, (path, text.count(old))
+    file.write_text(text.replace(old, new))
+
+
+replace("utility/src/imgui_impl_nographicsapi.cpp",
+        "const gpu::GpuCpuRange<ImGuiNgaRoot> allocation = bump.allocate<ImGuiNgaRoot>();",
+        "const gpu::GpuCpuRange<ImGuiNgaRoot> allocation = bump.allocate_root<ImGuiNgaRoot>();")
+replace("utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h",
+        "// for each root, each allocation rounded up to 16 bytes. A new root starts when the texture, the vertex pointer or the sampler changes.\n",
+        "// for each root, each allocation rounded up to 16 bytes. Each root starts at the root alignment of bump, so construct bump with\n"
+        "// DeviceCaps::root_alignment. A new root starts when the texture, the vertex pointer or the sampler changes.\n")
+replace("tests/imgui_backend_test.cpp",
+        "gpu::BumpAllocator bump(fixture.staging.range);",
+        "gpu::BumpAllocator bump(fixture.staging.range, gpu::get_device_caps(fixture.device).root_alignment);", 3)
+replace("docs/imgui.md",
+        "Both record calls take their bytes from your [`gpu::BumpAllocator`](../utility/include/NoGraphicsAPIUtility/bump_allocator.hpp).\n",
+        "Both record calls take their bytes from your [`gpu::BumpAllocator`](../utility/include/NoGraphicsAPIUtility/bump_allocator.hpp).\n"
+        "Construct it with `gpu::get_device_caps(device).root_alignment`: `RenderDrawData` allocates each root with `allocate_root`.\n")
+replace("docs/imgui.md",
+        "| `RenderDrawData` | `TotalVtxCount * 20` of vertices, `TotalIdxCount * sizeof(ImDrawIdx)` of indices, and 40 for each root |\n",
+        "| `RenderDrawData` | `TotalVtxCount * 20` of vertices, `TotalIdxCount * sizeof(ImDrawIdx)` of indices, and 40 for each root plus its padding |\n")
+replace("docs/imgui.md",
+        "Each allocation rounds up to 16 bytes. The largest single need is a new font atlas.\n",
+        "Each allocation rounds up to 16 bytes, and each root starts at a multiple of `root_alignment`. The largest single need is a new font atlas.\n")
+print("root edits applied")
+EOF
+git status --porcelain
+awk 'length > 160 {print FILENAME ":" FNR}' docs/imgui.md tests/imgui_backend_test.cpp utility/src/imgui_impl_nographicsapi.cpp utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h
+```
+
+Expected: `root edits applied`, then 4 status lines: ` M docs/imgui.md`, ` M tests/imgui_backend_test.cpp`, ` M utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h` and ` M utility/src/imgui_impl_nographicsapi.cpp`. The `awk` prints nothing.
+
+- [ ] **Step 14: Measure the GREEN values**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cmake --build "$B/dbg" --target test_imgui_backend > "$B/dbg.build" 2>&1; echo build=$?
+grep -E 'imgui.*(warning|error):' "$B/dbg.build"
+ctest --test-dir "$B/dbg" -R '^test_(imgui_|root_layouts)' --timeout 120 --output-on-failure > "$B/green.ctest" 2>&1; echo ctest=$?
+grep -E 'tests passed|\*\*\*' "$B/green.ctest"
+grep -c 'caps.root_alignment == 0' "$B/green.ctest"
+```
+
+Before (steps 7 and 10): `38%` then `44% tests passed`, with 9 root asserts. After: `build=0`, no warning or error line of the ImGui sources, `ctest=0`, `***Skipped` for `test_imgui_spirv_embedded` only, `100% tests passed, 0 tests failed out of 16`, and `0`.
+
+- [ ] **Step 15: Commit the root fix**
+
+Write `$B/msg-roots.txt` with this text. If the count of step 7 was not 9, write the measured count in place of `9`. Then add the attribution lines that your session carries as its last paragraph, after one empty line, with the Edit tool:
+
+```bash
+B=${B:?set B to the path that step 2 printed}
+cat > "$B/msg-roots.txt" <<'EOF'
+fix(imgui): allocate each root with BumpAllocator::allocate_root (nga-col.43.9)
+
+petafab aligns each root to DeviceCaps::root_alignment and asserts the
+alignment in emit_root_pointer (d6e671b). With a descriptor heap, the
+Vulkan value is minUniformBufferOffsetAlignment when that exceeds 16,
+which is 64 on the RTX 3090 of this host. The backend took each root
+from BumpAllocator::allocate, which aligns to 16, so 9 of the 13
+test_imgui_backend cases aborted on that assert in a Debug build.
+
+RenderDrawData now takes each root from allocate_root. The tests
+construct their BumpAllocator with DeviceCaps::root_alignment, and the
+header and docs/imgui.md tell the caller to do the same and to count
+the padding of each root.
+EOF
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cd "$W"
+git add utility/src/imgui_impl_nographicsapi.cpp utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h tests/imgui_backend_test.cpp docs/imgui.md
+git diff --cached --stat | tail -1
+git commit -q -F "$B/msg-roots.txt"
+git status --porcelain
+git log --oneline -1
+```
+
+Expected: `4 files changed`, no status line, and the subject `fix(imgui): allocate each root with BumpAllocator::allocate_root (nga-col.43.9)`.
+
+- [ ] **Step 16: Check the acceptance criteria**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git merge-base --is-ancestor petafab imgui-backend; echo "ancestor=$?"
+git rev-list --count petafab..imgui-backend
+git ls-tree imgui-backend examples/NoGraphicsAPI_slang.cmake | wc -l
+git diff petafab imgui-backend -- cmake/NoGraphicsAPIShaders.cmake tools/compile_shader.py | wc -l
+git diff pre-petafab/imgui-backend imgui-backend -- tools/write_imgui_spirv.py tools/check_root_layouts.py | grep -E '^[-+][^-+]'
+git grep -n 'NoGraphicsAPI_slang_flags\.cmake' imgui-backend -- tests/CMakeLists.txt examples/CMakeLists.txt docs/imgui.md examples/NoGraphicsAPI_slang_flags.txt
+git grep -n 'NoGraphicsAPI_slang\.cmake' imgui-backend | wc -l
+git grep -n 'bump\.allocate.*<ImGuiNgaRoot>' imgui-backend -- utility/src/imgui_impl_nographicsapi.cpp
+git grep -c 'get_device_caps(fixture.device).root_alignment' imgui-backend -- tests/imgui_backend_test.cpp
+git -C .worktrees/imgui-backend rerere status
+```
+
+Expected, with the value of `pre-petafab/imgui-backend` before each arrow where it differs:
+
+- `ancestor=1` -> `ancestor=0`
+- `30`: the 28 replayed commits and the 2 commits of steps 11 and 15
+- `1` -> `0`
+- `0`
+- exactly two lines: `-    # shlex splits as separate_arguments(UNIX_COMMAND) of NoGraphicsAPI_slang.cmake does.` and `+    # shlex splits as separate_arguments(UNIX_COMMAND) of cmake/NoGraphicsAPI_slang_flags.cmake does.`
+- four lines: `imgui-backend:docs/imgui.md:111:`, `imgui-backend:examples/CMakeLists.txt:1:`, `imgui-backend:examples/NoGraphicsAPI_slang_flags.txt:1:` and `imgui-backend:tests/CMakeLists.txt:1:`
+- `0` (before: `4`, one line each in `examples/CMakeLists.txt`, `examples/NoGraphicsAPI_slang_flags.txt`, `tests/CMakeLists.txt` and `tools/write_imgui_spirv.py`)
+- one line with `bump.allocate_root<ImGuiNgaRoot>()` (before: `bump.allocate<ImGuiNgaRoot>()`)
+- `3` (before: `0`)
+- `git rerere status` prints nothing.
+
+The value `0` of the fourth command and the `KILLED` of step 12 cover the criteria on upstream's files and on the flag check. Any other value: stop and report.
+
+- [ ] **Step 17: Record and clean up**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=${B:?set B to the path that step 2 printed}
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+{
+    echo "Replay of imgui-backend onto petafab $(git rev-parse --short petafab): 28 commits replayed, none dropped (git cherry -v petafab pre-petafab/imgui-backend lists no '-' line)."
+    echo "Conflicts: 845de84 tests/CMakeLists.txt, both blocks kept, petafab's shader target loop first. 932ed24 examples/NoGraphicsAPI_slang.cmake (modify/delete), stays deleted."
+    echo "Metal: 61130df and fcdac47 (nga-col.31) touch src/NoGraphicsAPIMetal.mm. They applied with no conflict and unchanged, and were not compiled. They cancel: git diff petafab imgui-backend -- src/NoGraphicsAPIMetal.mm is empty."
+    echo "New commits: $(git log --format='%h %s' -2 imgui-backend | tr '\n' ';')"
+    echo "test_imgui_spirv_check exempts upstream's tools/compile_shader.py (mutant of step 12: KILLED)."
+    echo "RED (replayed topic, Debug): $(grep -E 'tests passed' "$B/red.ctest"), root asserts $(grep -c 'caps.root_alignment == 0' "$B/red.ctest")."
+    echo "After the fork file: $(grep -E 'tests passed' "$B/a.ctest")."
+    echo "GREEN: $(grep -E 'tests passed' "$B/green.ctest"), test_imgui_spirv_embedded skipped (header records slangc 2026.18.3)."
+    echo "New tip: $(git rev-parse imgui-backend)"
+    echo "Range-diff main..pre-petafab/imgui-backend petafab..imgui-backend:"
+    git range-diff main..pre-petafab/imgui-backend petafab..imgui-backend --no-patch
+} > "$B/notes.txt"
+cat "$B/notes.txt"
+bd note nga-col.43.9 --file "$B/notes.txt"
+tmp-rm "$B"
+```
+
+Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pairs 1 and 19) and 2 `-:  ------- >` lines for the commits of steps 11 and 15. Then `bd note` confirms the update. No commit: steps 4, 5, 11 and 15 wrote the commits.
 
 ---
 
