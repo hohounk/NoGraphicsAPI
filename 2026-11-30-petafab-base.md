@@ -1968,7 +1968,7 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 - Modify: `CLAUDE.md`
 
 **Interfaces:**
-- Consumes: branch `petafab` and tag `pins/integration-<sha>` (Task 1 Produces). The 11 replayed topic branches (Tasks 2 to 12 Produce). Branch `upstream-test-fixes` (Task 14 Produces).
+- Consumes: branch `petafab` and tag `pins/integration-<sha>` (Task 1 Produces). The 11 replayed topic branches (Tasks 2 to 12 Produce). Branch `upstream-test-fixes` (Task 14 and Task 15 Produce).
 - Produces: branch `integration` based on `petafab`, ready for the owner's push decision.
 
 **Assumptions:**
@@ -2170,6 +2170,35 @@ git -C "$W" status --porcelain
 ```
 
 Expected: `note45=ok`, `note14=ok`, `clean`, and no status lines. `bd show nga-col.45` then shows the commit sha, the 2 `FAIL:` lines before, `0 failures` after, and `KILLED`. The worktree and its `build-clangd` stay: Task 13 merges the branch, and the next sync replays it. No further commit.
+
+---
+
+### Task 15: `upstream-test-fixes`: keep `test_shader_install` free of the linker dependency file (nga-col.46)
+
+Added 2026-12-01 by owner decision. It runs after Task 14 on the same branch and before Task 13.
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `upstream-test-fixes` holds a second commit that makes the consumer project of `tests/shader_install_test.py` build without the GNU ld `--dependency-file`, so that `test_shader_install` passes while its consumer path keeps its spaces.
+
+**Acceptance criteria:**
+- `git rev-list --count petafab..upstream-test-fixes` prints 2, and the second commit changes only `tests/shader_install_test.py`.
+- The consumer `CMakeLists.txt` that the test writes sets `CMAKE_LINK_DEPENDS_USE_LINKER` to `OFF`. The temporary directory prefix `shader consumer \u00e4 ` stays as `petafab` has it.
+- In a Debug build of the branch with CMake 4.3 and GNU ld 2.45, `ctest -R '^test_shader_install$'` passes. Before (on `petafab` and after Task 14): it fails with `ninja: error: dependency cycle: consumer -> consumer`.
+- `ctest -R '^test_startup_failures$'` still passes on the branch.
+- The notes of bug nga-col.46 name the commit sha.
+
+**Files (expected):**
+- Modify: `tests/shader_install_test.py`
+
+**Interfaces:**
+- Consumes: branch `upstream-test-fixes` with the Task 14 commit, and its worktree `.worktrees/upstream-test-fixes` (source: Task 14 Produces).
+- Produces: branch `upstream-test-fixes` with 2 commits on `petafab`; the second has a subject that ends with `(nga-col.46)`.
+
+**Assumptions:**
+- A1: CMake 4.3.4 with Ninja and GNU ld 2.45.1 writes `-Wl,--dependency-file` with unescaped spaces, and a consumer configured with `-DCMAKE_LINK_DEPENDS_USE_LINKER=OFF` builds twice with no cycle (source: orchestrator repro of 2026-12-01, bug nga-col.46).
+- A2: the test writes the consumer `CMakeLists.txt` from a Python string literal in `tests/shader_install_test.py` (source: `git show petafab:tests/shader_install_test.py`).
 
 ---
 
