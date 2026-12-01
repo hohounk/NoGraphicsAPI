@@ -5001,8 +5001,8 @@ Expected: the notes text, with the 4 lines of step 6, then `bd note` confirms th
 
 ### Task 13: Rebuild `integration` on `petafab`, update `CLAUDE.md`, run the gate
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** `integration` is `petafab` plus `--no-ff` merges of the replayed topics in the sync order (a topic that came out empty in its task gets no merge), plus the `CLAUDE.md` commits, and `CLAUDE.md` names `petafab` as the base of the queue. The gate passes.
 
@@ -5017,8 +5017,10 @@ Expected: the notes text, with the 4 lines of step 6, then `bd note` confirms th
 - The gate of `CLAUDE.md` passes: `suite=0`, `release=0`, and the only `FAILED:` line names `example_window_win32.cpp.o`. If the examples step fails in another file, that is a gate failure: fix it on its topic, or record the new exception in `CLAUDE.md` with its reason and ask the owner.
 - `git status --porcelain` in the main checkout prints nothing at the end.
 
-**Files (expected):**
-- Modify: `CLAUDE.md`
+**Files:**
+- Modify: `CLAUDE.md` (removed by `git switch -C integration petafab`, carried over in step 18, edited in step 19)
+- Modify: `tests/CMakeLists.txt` (conflicts in the merges of `linux-wsi` and `presentation-device-lost`)
+- Modify: `tests/startup_failures_test.cpp` (conflicts in the merges of `linux-wsi`, `presentation-device-lost` and `presentation-pr/16`)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pins/integration-<sha>` (Task 1 Produces). The 11 replayed topic branches (Tasks 2 to 12 Produce). Branch `upstream-test-fixes` (Task 14 and Task 15 Produce).
@@ -5028,6 +5030,804 @@ Expected: the notes text, with the 4 lines of step 6, then `bd note` confirms th
 - A1: the main checkout is clean (source: Task 1 step 1).
 - A2: `CLAUDE.md` exists on no topic and not on `petafab` (source: `git cat-file -e <branch>:CLAUDE.md`, 2026-11-30).
 - A3: `git reset --hard` is denied on this host. `git switch -C integration petafab` in the main checkout moves the branch.
+- A4: the topic tips that the steps were measured against, each a descendant of `petafab`: `upstream-test-fixes` `cf3b931`, `device-lost` `06209e8`, `linux-wsi` `bfdbad3`, `pr/16-fixes` `30a7a19`, `clang-warnings` `fcf16d1`, `debug-utils` `8586788`, `surface-formats` `347f981`, `calibrated-timestamps` `b4a2007`, `imgui-backend` `68d6baf`, `presentation-device-lost` `ce23312`, `presentation-pr/16` `12ce343`, `presentation-imgui` `fc31545`. Step 1 holds the full shas and stops on any other tip (source: `git rev-parse`, task specifier, 2026-12-01).
+- A5: no replay dropped a commit. The bd notes of nga-col.43.2 to .12 each say "Dropped: none" or "none dropped". nga-col.43.14 and .15 made the new topic `upstream-test-fixes`, which had nothing to drop. No topic equals `petafab`, so all 12 merge (source: `bd show nga-col.43.<N>`, `git rev-list --count petafab..<topic>`, 2026-12-01).
+- A6: the merge chain, measured with `git merge-tree --write-tree` over the queue, then repeated with real merges in a throwaway clone that had a copy of this clone's `rr-cache` and `rerere.enabled`: 9 merges are clean. 3 conflict, each only in `tests/CMakeLists.txt` and/or `tests/startup_failures_test.cpp`. (a) `linux-wsi` conflicts with `device-lost`, as in the old merge `93eef27`. rerere replays the resolution that Task 10 recorded for `2bcf31e`, and the result equals `git merge-tree --write-tree HEAD 2bcf31e`. (b) `presentation-device-lost` conflicts in 4 blocks of the test file and 1 of `tests/CMakeLists.txt`: integration and the topic have the two merge bases `linux-wsi` and `device-lost`, whose virtual base holds their conflict. Each block is a place that the own commits of the topic change on top of `2bcf31e`. rerere holds no resolution. The topic side in each block equals the merge with `--merge-base=2bcf31e`. (c) `presentation-pr/16` conflicts in 1 block at the start of `main()` of the test file, the joint of `ffe55ac` (nga-col.33), and rerere replays that resolution. The end of `present_case` merges with no conflict and equals that of `pins/integration-34b2be9` (source: task specifier, trial, 2026-12-01).
+- A7: the third acceptance criterion says that a conflict was resolved on its topic and the merge repeated. Absorbed reading: conflict (a) is resolved on the topic `presentation-device-lost` (merge `2bcf31e`), and the merge into integration takes those files. Conflict (b) is resolved by the topic's own side. Conflict (c) is a joint that no topic holds, and `CLAUDE.md` "Upstream sync" step 4 carries it through rerere and the merge message of `ffe55ac`. The Global Constraint on rerere and the same criterion's rerere check expect such resolutions. Step 7, step 11 and step 14 compare each resolution with its source before the commit (source: task specifier, 2026-12-01).
+- A8: the gate of `CLAUDE.md`, run on the trial tree of step 16: `suite=0` with `100% tests passed, 0 tests failed out of 89` (only `test_imgui_spirv_embedded` skips), `release=0` with `100% tests passed, 0 tests failed out of 15`, and one `FAILED:` line, for `example_window_win32.cpp.o`. `example_imgui` links. SDL3 3.4.18 and `/tmp/imgui-ref/src` at `b916186` are present (source: task specifier, trial, 2026-12-01).
+- A9: host hooks. `open-merge-guard` passes a merge commit whose first line equals the first line of `MERGE_MSG`, which `git merge -F` writes. `git commit --no-edit` after a conflict keeps the `# Conflicts:` lines of `MERGE_MSG` in the message (seen in `65cf2ad`), so the steps commit with `--cleanup=strip`. `merge-subject-guard` checks only the default branch `main`. `git switch -C integration petafab` keeps the tracking of `origin/integration` (source: the docstrings of both guards, trial, 2026-12-01).
+
+Every step runs in the main checkout `/home/hoho/katsepolygon/forks/NoGraphicsAPI`. Each bash block starts with `cd` to it. Each bash block after step 1 that uses `B` sets it to the path that step 1 printed: the line `B=${B:?...}` stops the step when `B` is empty. Give each step that builds or runs tests a 600000 ms timeout. No `git push`, no `git reset --hard`, no `git stash`, no `--no-verify`. When a step says "stop", report its output and leave the open merge, if any, for the owner after `git merge --abort`.
+
+- [ ] **Step 1: Check the checkout, the measured tips and the tools, and make the scratch directory**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git status --porcelain
+git rev-parse --abbrev-ref HEAD
+test -e "$(git rev-parse --git-path MERGE_HEAD)" && echo "merge open" || echo "no merge open"
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+cat > "$B/tips.expected" <<'EOF'
+integration 34b2be944598950a25e13cbbe5f8a73eec27c111
+pins/integration-34b2be9 34b2be944598950a25e13cbbe5f8a73eec27c111
+petafab 0e1ef38dc43bfed5015d9828d85096121b128630
+upstream-test-fixes cf3b9315019faaf716063c5f2b435e58d6d827aa
+device-lost 06209e89ae207f1573bcd6af04b3e4134661b877
+linux-wsi bfdbad3d86f4e933e35f69b678be61caebb11c5b
+pr/16-fixes 30a7a196764ce8dcd0c90bd781a759b50a068c8a
+clang-warnings fcf16d1e1748956cd5518789cd76d68aebc4c4d5
+debug-utils 858678892ce21ed98708bd1dd4d6bc2b9187e90f
+surface-formats 347f9818051afdc9eaa35955598c218c8e8b2101
+calibrated-timestamps b4a2007e14f2f26aaad634cb24cec1a5a9afc2d0
+imgui-backend 68d6baf0248312118e4d44e05fabf8a38b149710
+presentation-device-lost ce233128315770b5ab5e2a8518507d14904e9216
+presentation-pr/16 12ce343a82263f18f7264ce0b2ebb206052c2796
+presentation-imgui fc315451f36a6c8ed21f6880e165a3c5625de8ab
+EOF
+while read -r r want; do echo "$r $(git rev-parse "$r^{commit}")"; done < "$B/tips.expected" | diff "$B/tips.expected" - && echo "tips ok"
+sed -n '4,15p' "$B/tips.expected" | while read -r t want; do git merge-base --is-ancestor petafab "$t" || echo "NOT BASED: $t"; done
+sed -n '3,15p' "$B/tips.expected" | while read -r t want; do git cat-file -e "$t:CLAUDE.md" 2>/dev/null && echo "HAS CLAUDE.md: $t"; done
+git log -1 --format='%P' 2bcf31eee60469f5951ee9918a7a81bab030728f
+git merge-base --is-ancestor 2bcf31eee60469f5951ee9918a7a81bab030728f presentation-device-lost; echo "pdl-has-2bcf31e=$?"
+git rev-parse pins/integration-34b2be9:CLAUDE.md
+git hash-object CLAUDE.md
+git merge-base --is-ancestor petafab integration; echo "based=$?"
+git config --get rerere.enabled
+git rerere status
+test -x .git/hooks/pre-commit && echo "pre-commit hook ok"
+test -x "$HOME/.local/bin/open-merge-guard" && echo "open-merge-guard ok"
+test -d /tmp/imgui-ref/src || git clone -q --depth 1 --branch v1.93.0-docking https://github.com/ocornut/imgui.git /tmp/imgui-ref/src
+git -C /tmp/imgui-ref/src rev-parse HEAD
+test -f /usr/lib64/cmake/SDL3/SDL3Config.cmake && echo "sdl3 ok"
+grep -c '"file":' compile_commands.json
+```
+
+Expected, in order: no status line, `integration`, `no merge open`, the `B=` line, `tips ok`, no `NOT BASED:` line, no `HAS CLAUDE.md:` line, `bfdbad3d86f4e933e35f69b678be61caebb11c5b 06209e89ae207f1573bcd6af04b3e4134661b877`, `pdl-has-2bcf31e=0`, `546eb901e5cfc4783e0636886e5cefb989056f20` twice, `based=1` (the RED value of the first acceptance criterion: the old `integration` is not built on `petafab`), `true`, nothing from `git rerere status`, `pre-commit hook ok`, `open-merge-guard ok`, `b916186e66aa3c02b72c6ca17455516512ed8049`, `sdl3 ok`, and `50`.
+
+A status line, an open merge, or a `diff` line before `tips ok`: stop and report. A tip that differs from `tips.expected` moved after these steps were measured, so the trees of steps 5 to 16 no longer apply: the task goes back to a specifier.
+
+- [ ] **Step 2: Write the 14 commit messages**
+
+The messages go into `$B` before any ref moves, so a stop here leaves `integration` unchanged.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+cat > "$B/msg-01" <<'EOF'
+merge: upstream-test-fixes into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). upstream-test-fixes is a
+new topic from petafab 0e1ef38: 8807a01 gives the stub extensions of
+test_startup_failures specVersion 1 (nga-col.45, nga-col.43.14), and
+cf3b931 keeps test_shader_install off the linker dependency file of
+CMake (nga-col.46, nga-col.43.15). It was not replayed, so it dropped no
+commit.
+EOF
+cat > "$B/msg-02" <<'EOF'
+merge: device-lost into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). device-lost was replayed
+onto petafab in nga-col.43.3. Dropped commits: none (bd notes of
+nga-col.43.3). Adapted, not dropped: 715bbbd keeps petafab's fence
+argument of vkQueueSubmit2 and reports its result through require_vk.
+EOF
+cat > "$B/msg-03" <<'EOF'
+merge: linux-wsi into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). linux-wsi was replayed
+onto petafab in nga-col.43.4. Dropped commits: none (bd notes of
+nga-col.43.4). Left out in its conflict resolutions, no commit dropped:
+the surface maintenance requirement, which petafab 2075d4a made
+optional, and the TEST_CREATE(vkCreateDevice) lines, because petafab
+8a6e30a defines test_vkCreateDevice.
+
+Conflict with device-lost in tests/CMakeLists.txt and
+tests/startup_failures_test.cpp. The topic presentation-device-lost
+holds the resolution in its merge 2bcf31e (nga-col.43.10), as the old
+joint 0f7bbcd and the old integration merge 93eef27 did: the device-lost
+foreach before the Linux present and validation-forwarding entries, the
+linux-wsi cases before the device-lost cases, and the shared
+"unsupported device" check inside each case. Both files equal those of
+a merge of 2bcf31e into integration.
+EOF
+cat > "$B/msg-04" <<'EOF'
+merge: pr/16-fixes into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). pr/16-fixes was replayed
+onto petafab in nga-col.43.5. Dropped commits: none (bd notes of
+nga-col.43.5). Adapted, not dropped: 967853d reads petafab's
+swapchain_maintenance in place of the EXT flag. petafab keeps
+DeviceCaps::storage_input_output16 (owner decision, 2026-12-01), and the
+topic declares no such field.
+EOF
+cat > "$B/msg-05" <<'EOF'
+merge: clang-warnings into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). clang-warnings was
+replayed onto petafab in nga-col.43.2 with no conflict. Dropped commits:
+none (bd notes of nga-col.43.2).
+EOF
+cat > "$B/msg-06" <<'EOF'
+merge: debug-utils into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). debug-utils was replayed
+onto petafab in nga-col.43.6. Dropped commits: none (bd notes of
+nga-col.43.6). The Metal stubs of 8c1d2b2 and c629a88 applied unchanged
+and were not compiled.
+EOF
+cat > "$B/msg-07" <<'EOF'
+merge: surface-formats into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). surface-formats was
+replayed onto petafab in nga-col.43.7. Dropped commits: none (bd notes
+of nga-col.43.7).
+EOF
+cat > "$B/msg-08" <<'EOF'
+merge: calibrated-timestamps into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). calibrated-timestamps
+was replayed onto petafab in nga-col.43.8. Dropped commits: none (bd
+notes of nga-col.43.8). The Metal definition of calibrate_timestamps
+applied unchanged and was not compiled.
+EOF
+cat > "$B/msg-09" <<'EOF'
+merge: imgui-backend into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). imgui-backend was
+replayed onto petafab in nga-col.43.9. Dropped commits: none (bd notes
+of nga-col.43.9). Added in the replay: c9af529 reads the Slang flags
+from cmake/NoGraphicsAPI_slang_flags.cmake, 3fa5789 allocates each root
+with BumpAllocator::allocate_root, and 68d6baf corrects two doc points
+(nga-col.47). examples/NoGraphicsAPI_slang.cmake stays deleted.
+EOF
+cat > "$B/msg-10" <<'EOF'
+merge: presentation-device-lost into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). presentation-device-lost
+was recreated in nga-col.43.10: the merge 2bcf31e of device-lost into
+linux-wsi, the own commits 89358e0 and c8f0ce8 replayed as 4097c8a and
+ad10ced, and the fix ce23312. Dropped commits: none (bd notes of
+nga-col.43.10).
+
+Conflict in tests/CMakeLists.txt and tests/startup_failures_test.cpp.
+integration and the topic have two merge bases, linux-wsi and
+device-lost, and their virtual base holds the conflict of those two
+topics. Each conflicted place is one that the own commits change on top
+of 2bcf31e, so the resolution takes the side of the topic: both files
+equal a merge with 2bcf31e as its base, and the merge adds the lines of
+2bcf31e..ce23312.
+EOF
+cat > "$B/msg-11" <<'EOF'
+merge: presentation-pr/16 into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). presentation-pr/16 was
+recreated in nga-col.43.11. Dropped commits: none (bd notes of
+nga-col.43.11).
+
+Conflict at the start of main() in tests/startup_failures_test.cpp, the
+joint of pr/16-fixes and device-lost that no single topic holds
+(nga-col.33). As in ffe55ac, the resolution keeps both entries and
+passes nullptr (every surface) to present_case in each: the --present
+entry of presentation-device-lost and the
+--present-ext-swapchain-maintenance1 entry of presentation-pr/16. The
+end of present_case merged with no conflict and equals that of
+pins/integration-34b2be9.
+EOF
+cat > "$B/msg-12" <<'EOF'
+merge: presentation-imgui into integration (nga-col.43.13)
+
+Rebuild of integration on petafab (nga-col.43). presentation-imgui was
+recreated in nga-col.43.12 from one merge of imgui-backend into
+linux-wsi and its 4 own commits. The fix fc31545 gives the example's
+BumpAllocator the root_alignment of the device. Dropped commits: none
+(bd notes of nga-col.43.12).
+EOF
+cat > "$B/msg-claude-1" <<'EOF'
+docs: carry CLAUDE.md over from pins/integration-34b2be9 (nga-col.43.13)
+
+petafab holds no CLAUDE.md. This commit carries the file of the old
+integration unchanged, so that the next commit shows the edits of the
+petafab base alone.
+EOF
+cat > "$B/msg-claude-2" <<'EOF'
+docs: base the queue on petafab, add the upstream-test-fixes topic (nga-col.43.13)
+
+The patch queue and integration now rest on petafab, a fast-forward
+mirror of upstream/petafab (nga-col.43). The table gains the rows of
+petafab and upstream-test-fixes, and each topic replays onto petafab.
+The branch check, the adaptation rule and a new topic name petafab as
+the base. Sync step 1 fast-forwards main and petafab and stops when
+petafab does not fast-forward. Step 3 replays onto petafab, starting
+with upstream-test-fixes. Step 4 replaces integration with petafab and
+names the joints that rerere replays. A closing paragraph says when the
+base can move back to main.
+
+No topic came out empty, and no replay dropped a commit.
+EOF
+ls "$B" | grep -c '^msg-'
+```
+
+Expected: `14`. Before: `0`, the directory is new.
+
+- [ ] **Step 3: Add the attribution lines to each message**
+
+Write the attribution lines that your session carries, and nothing else, to the file `$B/attribution` with the Write tool (Global Constraints, commit messages). Then run:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+test -s "$B/attribution" || echo "MISSING: $B/attribution"
+for f in "$B"/msg-*; do printf '\n' >> "$f"; cat "$B/attribution" >> "$f"; done
+grep -L -F -f <(head -1 "$B/attribution") "$B"/msg-* | wc -l
+grep -c '^#' "$B"/msg-* | grep -vc ':0$'
+```
+
+Expected: no `MISSING:` line, then `0` (every message holds the first attribution line; before the loop the count is `14`), then `0`: no message line starts with `#`, so `--cleanup=strip` in steps 8, 12 and 15 removes only the `# Conflicts:` lines that git adds.
+
+- [ ] **Step 4: Move `integration` to `petafab`**
+
+The tag `pins/integration-34b2be9` keeps the old tip (Task 1). `petafab` holds no `CLAUDE.md`, so the switch removes the file from the working tree. Steps 18 and 19 bring it back.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git switch -C integration petafab
+git rev-parse HEAD
+git rev-parse --abbrev-ref HEAD integration@{upstream}
+test -e CLAUDE.md && echo "CLAUDE.md present" || echo "CLAUDE.md absent"
+git status --porcelain
+```
+
+Expected: git prints `Reset branch 'integration'` and a line that the branch and `origin/integration` have diverged. Then `0e1ef38dc43bfed5015d9828d85096121b128630`, `integration` and `origin/integration`, `CLAUDE.md absent`, and no status line.
+
+- [ ] **Step 5: Merge `upstream-test-fixes` and `device-lost`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+while read -r n t want; do
+    git merge --no-ff -F "$B/msg-$n" "$t" > "$B/merge-$n.log" 2>&1; rc=$?
+    got=$(git rev-parse HEAD^{tree})
+    echo "$n $t merge=$rc conflicts=$(grep -c CONFLICT "$B/merge-$n.log") rerere=[$(git rerere status | tr '\n' ' ')] tree-ok=$(test "$got" = "$want" && echo yes || echo "no $got")"
+    if [ "$rc" != 0 ] || [ "$got" != "$want" ]; then echo "STOP at $t"; break; fi
+done <<'EOF'
+01 upstream-test-fixes f0bde9f3672f12da19a7fe78ad3696689ad5c0df
+02 device-lost 6fc3b9e516410c7d93852d7edc1b2c5c72f73586
+EOF
+git status --porcelain
+```
+
+Expected, two lines and no status line:
+
+```
+01 upstream-test-fixes merge=0 conflicts=0 rerere=[] tree-ok=yes
+02 device-lost merge=0 conflicts=0 rerere=[] tree-ok=yes
+```
+
+A `STOP at` line: when the merge stopped on a conflict (`merge=1`), run `git merge --abort`. Then stop and report `$B/merge-*.log`. The trees were measured with `git merge-tree --write-tree` chained over the tips of step 1.
+
+- [ ] **Step 6: Start the merge of `linux-wsi`**
+
+The merge stops on the conflict with `device-lost` that A6 (a) names. `-F` writes the subject as the first line of `MERGE_MSG`, so the commit-msg hook `open-merge-guard` accepts the commit of step 8.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+git merge --no-ff --no-commit -F "$B/msg-03" linux-wsi > "$B/merge-03.log" 2>&1; echo "merge=$?"
+cat "$B/merge-03.log"
+git status --porcelain | grep -v '^M  '
+```
+
+Expected: `merge=1`, then the log:
+
+```
+Auto-merging src/NoGraphicsAPI.cpp
+Auto-merging tests/CMakeLists.txt
+CONFLICT (content): Merge conflict in tests/CMakeLists.txt
+Auto-merging tests/startup_failures_test.cpp
+CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp
+Resolved 'tests/CMakeLists.txt' using previous resolution.
+Resolved 'tests/startup_failures_test.cpp' using previous resolution.
+Automatic merge failed; fix conflicts and then commit the result.
+```
+
+Then exactly `UU tests/CMakeLists.txt` and `UU tests/startup_failures_test.cpp`. When the `rr-cache` lost the resolution of Task 10, git prints `Recorded preimage for '<file>'` in place of each `Resolved` line, and step 7 writes the files. Another conflicted file: run `git merge --abort`, then stop and report.
+
+- [ ] **Step 7: Take the resolution of `2bcf31e` and check it**
+
+The resolution is the one of the topic `presentation-device-lost`: its merge `2bcf31e` joins `linux-wsi` and `device-lost`. Merged into the current `HEAD`, it gives the two files with the `upstream-test-fixes` change. This is the rerere check of the Global Constraints: the files equal the topic's resolution, their added and removed lines against `petafab` are those of the three merged topics, and the old integration merge `93eef27` names the same resolution.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+RT=$(git merge-tree --write-tree HEAD 2bcf31eee60469f5951ee9918a7a81bab030728f); echo "mt=$? RT=$RT"
+for f in tests/CMakeLists.txt tests/startup_failures_test.cpp; do
+    if [ "$(git hash-object "$f")" = "$(git rev-parse "$RT:$f")" ]; then echo "$f: rerere replayed the resolution of 2bcf31e"
+    else git show "$RT:$f" > "$f"; echo "$f: written from the merge of 2bcf31e"; fi
+done
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' tests/CMakeLists.txt tests/startup_failures_test.cpp
+git add tests/CMakeLists.txt tests/startup_failures_test.cpp
+git write-tree
+pm() { git diff "$@" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+for f in src/NoGraphicsAPI.cpp tests/CMakeLists.txt tests/startup_failures_test.cpp; do
+    diff <( (pm petafab linux-wsi -- "$f"; pm petafab device-lost -- "$f"; pm petafab upstream-test-fixes -- "$f") | sort) <(pm --cached petafab -- "$f" | sort) | grep -E '^[<>]' > "$B/check03-${f##*/}.txt"
+    echo "$f: $(wc -l < "$B/check03-${f##*/}.txt")"
+done
+cat "$B/check03-startup_failures_test.cpp.txt"
+git log -1 --format=%B 93eef27 | sed -n 3p
+"$HOME/.local/bin/open-merge-guard" --check-staged /home/hoho/katsepolygon/forks/NoGraphicsAPI; echo "guard=$?"
+```
+
+Expected: `mt=0 RT=0314844718c5585711741728e6460931aad37634`. Then, for each file, `rerere replayed the resolution of 2bcf31e` (or `written from the merge of 2bcf31e` when step 6 printed `Recorded preimage`). Then `tests/CMakeLists.txt:0` and `tests/startup_failures_test.cpp:0`, then the tree `0314844718c5585711741728e6460931aad37634`. Then:
+
+```
+src/NoGraphicsAPI.cpp: 0
+tests/CMakeLists.txt: 0
+tests/startup_failures_test.cpp: 2
+< -int main()
+< +int main(int argc, char** argv)
+```
+
+Both `linux-wsi` and `device-lost` change `int main()` to `int main(int argc, char** argv)`, and the merge holds that change once. Then the line of `93eef27`: `tests/CMakeLists.txt and tests/startup_failures_test.cpp both gained startup cases. Kept the device-lost cases and the Linux present and validation-forwarding cases. The shared "unsupported device" check stays inside each case.`, then `guard=0` with no other output. Before the `git add`, the index holds the conflict stages of both files. Any other value: run `git merge --abort`, then stop and report `$B/check03-*.txt`.
+
+- [ ] **Step 8: Commit the merge of `linux-wsi`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git commit --no-edit --cleanup=strip
+git log -1 --format='%P%n%s'
+git log -1 --format=%B | grep -c '^#'
+git rerere status
+git status --porcelain
+```
+
+Expected: `[integration <sha>] merge: linux-wsi into integration (nga-col.43.13)`, then the parents `<sha of step 5's second merge> bfdbad3d86f4e933e35f69b678be61caebb11c5b`, the subject `merge: linux-wsi into integration (nga-col.43.13)`, `0` (no `# Conflicts:` line in the message; a `git commit --no-edit` without `--cleanup=strip` keeps 3 such lines), nothing from `git rerere status`, and no status line. If the hook prints `open-merge-guard: another session holds an open merge in this checkout.`, no commit was made: stop and report.
+
+- [ ] **Step 9: Merge `pr/16-fixes` to `imgui-backend`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+while read -r n t want; do
+    git merge --no-ff -F "$B/msg-$n" "$t" > "$B/merge-$n.log" 2>&1; rc=$?
+    got=$(git rev-parse HEAD^{tree})
+    echo "$n $t merge=$rc conflicts=$(grep -c CONFLICT "$B/merge-$n.log") rerere=[$(git rerere status | tr '\n' ' ')] tree-ok=$(test "$got" = "$want" && echo yes || echo "no $got")"
+    if [ "$rc" != 0 ] || [ "$got" != "$want" ]; then echo "STOP at $t"; break; fi
+done <<'EOF'
+04 pr/16-fixes 8bd4b508772b181239c9ce1f08df18ded6c06967
+05 clang-warnings 6963c3c9a7df8dbe70f34dd2e06e82f8e803ce65
+06 debug-utils 7db3da45c1ba6f710858a0995f57fa4e8c44f9aa
+07 surface-formats ce02d644f4dca57a19b8b194a9c03a435d422f2b
+08 calibrated-timestamps aa82705163c84576c0f0e24130ad063f6451a282
+09 imgui-backend 4fc59dea49712a6cc878c2dc8051e48731a7f045
+EOF
+git status --porcelain
+```
+
+Expected, six lines and no status line:
+
+```
+04 pr/16-fixes merge=0 conflicts=0 rerere=[] tree-ok=yes
+05 clang-warnings merge=0 conflicts=0 rerere=[] tree-ok=yes
+06 debug-utils merge=0 conflicts=0 rerere=[] tree-ok=yes
+07 surface-formats merge=0 conflicts=0 rerere=[] tree-ok=yes
+08 calibrated-timestamps merge=0 conflicts=0 rerere=[] tree-ok=yes
+09 imgui-backend merge=0 conflicts=0 rerere=[] tree-ok=yes
+```
+
+A `STOP at` line: when `merge=1`, run `git merge --abort`. Then stop and report `$B/merge-*.log`.
+
+- [ ] **Step 10: Start the merge of `presentation-device-lost`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+git merge --no-ff --no-commit -F "$B/msg-10" presentation-device-lost > "$B/merge-10.log" 2>&1; echo "merge=$?"
+cat "$B/merge-10.log"
+git status --porcelain | grep -v '^M  '
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' tests/CMakeLists.txt tests/startup_failures_test.cpp
+```
+
+Expected: `merge=1`, then the log:
+
+```
+Auto-merging tests/CMakeLists.txt
+CONFLICT (content): Merge conflict in tests/CMakeLists.txt
+Auto-merging tests/startup_failures_test.cpp
+CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp
+Recorded preimage for 'tests/CMakeLists.txt'
+Recorded preimage for 'tests/startup_failures_test.cpp'
+Automatic merge failed; fix conflicts and then commit the result.
+```
+
+Then `UU tests/CMakeLists.txt` and `UU tests/startup_failures_test.cpp`, then `tests/CMakeLists.txt:3` and `tests/startup_failures_test.cpp:12` (1 block and 4 blocks). If rerere prints `Resolved ... using previous resolution.`, the counts are `0`, and step 11 checks the replayed files. Another conflicted file: run `git merge --abort`, then stop and report.
+
+- [ ] **Step 11: Take the side of the topic and check it**
+
+A6 (b): the conflict comes from the virtual merge base of `linux-wsi` and `device-lost`. With the topic's own merge `2bcf31e` as the base, git merges the two sides with no conflict, and that result is the topic's side in each conflict block. The check compares the lines that the merge adds with the lines of the own commits `2bcf31e..ce23312`.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+RT=$(git merge-tree --write-tree --merge-base=2bcf31eee60469f5951ee9918a7a81bab030728f HEAD presentation-device-lost); echo "mt=$? RT=$RT"
+for f in tests/CMakeLists.txt tests/startup_failures_test.cpp; do
+    if [ "$(git hash-object "$f")" = "$(git rev-parse "$RT:$f")" ]; then echo "$f: rerere replayed the topic side"
+    else git show "$RT:$f" > "$f"; echo "$f: written from the topic side"; fi
+done
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' tests/CMakeLists.txt tests/startup_failures_test.cpp
+git add tests/CMakeLists.txt tests/startup_failures_test.cpp
+git write-tree
+diff <(git diff 2bcf31eee60469f5951ee9918a7a81bab030728f presentation-device-lost | grep -E '^[-+]') <(git diff --cached HEAD | grep -E '^[-+]') > "$B/check10.txt" && echo "the merge adds the lines of 2bcf31e..ce23312"
+"$HOME/.local/bin/open-merge-guard" --check-staged /home/hoho/katsepolygon/forks/NoGraphicsAPI; echo "guard=$?"
+```
+
+Expected: `mt=0 RT=654f00356cf7a74416f8fec3afddeb0536661825`, then `written from the topic side` for both files, then `tests/CMakeLists.txt:0` and `tests/startup_failures_test.cpp:0`, the tree `654f00356cf7a74416f8fec3afddeb0536661825`, `the merge adds the lines of 2bcf31e..ce23312`, and `guard=0` with no other output. Before the `git add`, the cached diff holds no line of the two files, and `diff` prints the lines of the own commits. Any other value: run `git merge --abort`, then stop and report `$B/check10.txt`.
+
+- [ ] **Step 12: Commit the merge of `presentation-device-lost`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git commit --no-edit --cleanup=strip
+git log -1 --format='%P%n%s'
+git log -1 --format=%B | grep -c '^#'
+git rerere status
+git status --porcelain
+```
+
+Expected: `Recorded resolution for 'tests/CMakeLists.txt'.`, `Recorded resolution for 'tests/startup_failures_test.cpp'.` (rerere keeps the resolution for the next sync), `[integration <sha>] merge: presentation-device-lost into integration (nga-col.43.13)`, then the parents `<sha of step 9's last merge> ce233128315770b5ab5e2a8518507d14904e9216`, the subject, `0`, nothing from `git rerere status`, and no status line.
+
+- [ ] **Step 13: Start the merge of `presentation-pr/16`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+git merge --no-ff --no-commit -F "$B/msg-11" presentation-pr/16 > "$B/merge-11.log" 2>&1; echo "merge=$?"
+cat "$B/merge-11.log"
+git status --porcelain | grep -v '^M  '
+```
+
+Expected: `merge=1`, then the log:
+
+```
+Auto-merging tests/CMakeLists.txt
+Auto-merging tests/startup_failures_test.cpp
+CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp
+Resolved 'tests/startup_failures_test.cpp' using previous resolution.
+Automatic merge failed; fix conflicts and then commit the result.
+```
+
+Then exactly `UU tests/startup_failures_test.cpp`. `Recorded preimage for 'tests/startup_failures_test.cpp'` in place of the `Resolved` line means that the `rr-cache` lost the resolution of `ffe55ac`, and step 14 writes it. Another conflicted file: run `git merge --abort`, then stop and report.
+
+- [ ] **Step 14: Resolve the `main()` joint as `ffe55ac` did, and check it**
+
+The block is the start of `main()`. `HEAD` holds `present_case(nullptr)` of `presentation-device-lost`, and `presentation-pr/16` holds `present_case()` with its `--present-ext-swapchain-maintenance1` entry. The resolution keeps the pr/16 entry and passes `nullptr` in both calls, as the message of `ffe55ac` says. The script exits with no change when rerere already replayed it.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' tests/startup_failures_test.cpp
+python3 - tests/startup_failures_test.cpp <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, the checks below compare it')
+    sys.exit(0)
+tag = '>>>>>>> presentation-pr/16\n'
+assert s.count('\n<<<<<<< ') == 1 and s.count('\n=======\n') == 1 and s.count('\n' + tag) == 1, 'expected exactly one conflict block'
+start = s.index('\n<<<<<<< ') + 1
+mid = s.index('\n=======\n', start) + 1
+end = s.index(tag, mid)
+ours = s[s.index('\n', start) + 1:mid]
+theirs = s[mid + len('=======\n'):end]
+assert ours == '    if (argc == 2 && !strcmp(argv[1], "--present")) return present_case(nullptr);\n', 'the integration side is not the one this step was written for'
+assert theirs == ('    if (argc == 2 && !strcmp(argv[1], "--present")) return present_case();\n'
+                  '    if (argc == 2 && !strcmp(argv[1], "--present-ext-swapchain-maintenance1"))\n'
+                  '    {\n'
+                  '        hide_khr_swapchain_maintenance1 = true;\n'
+                  '        return present_case();\n'
+                  '    }\n'), 'the presentation-pr/16 side is not the one this step was written for'
+assert s[:start].endswith('int main(int argc, char** argv)\n{\n'), 'the block is not at the start of main()'
+open(path, 'w').write(s[:start] + theirs.replace('present_case()', 'present_case(nullptr)') + s[end + len(tag):])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' tests/startup_failures_test.cpp
+git hash-object tests/startup_failures_test.cpp
+diff <(git show pins/integration-34b2be9:tests/startup_failures_test.cpp | sed -n '/^int present_case(/,/^}/p') <(sed -n '/^int present_case(/,/^}/p' tests/startup_failures_test.cpp) && echo "present_case equals the old integration"
+diff <(git show pins/integration-34b2be9:tests/startup_failures_test.cpp | sed -n '/^int main(int argc/,+10p') <(sed -n '/^int main(int argc/,+10p' tests/startup_failures_test.cpp) && echo "the start of main() equals the old integration"
+git log -1 --format=%B ffe55ac | sed -n '3,8p'
+git add tests/startup_failures_test.cpp
+git write-tree
+"$HOME/.local/bin/open-merge-guard" --check-staged /home/hoho/katsepolygon/forks/NoGraphicsAPI; echo "guard=$?"
+```
+
+Expected: `0` and `no conflict markers: rerere replayed a resolution, the checks below compare it` when step 13 printed `Resolved`, or `3` and `resolved` when it printed `Recorded preimage`. Then `0`, the blob `3c90c779419cb263f13367021b14b57178755abb`, `present_case equals the old integration`, `the start of main() equals the old integration`, the 6 lines of `ffe55ac` that start `Conflict in main() of tests/startup_failures_test.cpp, a second joint of` and end `git rerere records it for the next sync.`, the tree `dd0f68d5496b90a6b218189f1449bddeb56167e3`, and `guard=0` with no other output. An `AssertionError`, another blob or a `diff` line: run `git merge --abort`, then stop and report.
+
+- [ ] **Step 15: Commit the merge of `presentation-pr/16`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git commit --no-edit --cleanup=strip
+git log -1 --format='%P%n%s'
+git log -1 --format=%B | grep -c '^#'
+git rerere status
+git status --porcelain
+```
+
+Expected: `[integration <sha>] merge: presentation-pr/16 into integration (nga-col.43.13)` (rerere may print `Recorded resolution for 'tests/startup_failures_test.cpp'.` when step 14 resolved the block itself), then the parents `<sha of step 12's merge> 12ce343a82263f18f7264ce0b2ebb206052c2796`, the subject, `0`, nothing from `git rerere status`, and no status line.
+
+- [ ] **Step 16: Merge `presentation-imgui` and check the merge order**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+git merge --no-ff -F "$B/msg-12" presentation-imgui > "$B/merge-12.log" 2>&1; echo "merge=$?"
+grep -c CONFLICT "$B/merge-12.log"
+git rev-parse HEAD^{tree}
+git rerere status
+git status --porcelain
+git merge-base --is-ancestor petafab integration; echo "based=$?"
+git rev-parse "$(git rev-list --first-parent --reverse petafab..integration | head -1)^1"
+git log --reverse --first-parent --format=%s petafab..integration
+git log --reverse --first-parent --format=%P petafab..integration | cut -d' ' -f2 | diff <(sed -n '4,15p' "$B/tips.expected" | cut -d' ' -f2) - && echo "each merge brings its measured tip"
+```
+
+Expected: `merge=0`, `0`, the tree `e4794ab3d581d32eb1bf08e777402a5431c7daae`, nothing from `git rerere status`, no status line, `based=0` (step 1: `based=1`), `0e1ef38dc43bfed5015d9828d85096121b128630`, then these 12 subjects:
+
+```
+merge: upstream-test-fixes into integration (nga-col.43.13)
+merge: device-lost into integration (nga-col.43.13)
+merge: linux-wsi into integration (nga-col.43.13)
+merge: pr/16-fixes into integration (nga-col.43.13)
+merge: clang-warnings into integration (nga-col.43.13)
+merge: debug-utils into integration (nga-col.43.13)
+merge: surface-formats into integration (nga-col.43.13)
+merge: calibrated-timestamps into integration (nga-col.43.13)
+merge: imgui-backend into integration (nga-col.43.13)
+merge: presentation-device-lost into integration (nga-col.43.13)
+merge: presentation-pr/16 into integration (nga-col.43.13)
+merge: presentation-imgui into integration (nga-col.43.13)
+```
+
+and `each merge brings its measured tip`. When `merge=1`, run `git merge --abort`, then stop and report `$B/merge-12.log`.
+
+- [ ] **Step 17: Check the fork diff before the `CLAUDE.md` commits**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+for r in pins/integration-34b2be9 integration; do
+    echo "$r decl=$(git diff petafab "$r" -- include | grep -cE '^[-+][[:space:]]*bool storage_input_output16') slang=$(git diff --name-only petafab "$r" | grep -cx 'examples/NoGraphicsAPI_slang.cmake')"
+done
+git ls-tree integration examples/NoGraphicsAPI_slang.cmake | wc -l
+git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md' | wc -l
+```
+
+Expected: `pins/integration-34b2be9 decl=2 slang=1` (the RED values: the old fork diff changes the declaration of `petafab`'s field and holds the old Slang file), then `integration decl=0 slang=0`, then `0` and `0`. The last command is the branch check of the new `CLAUDE.md`. It is a guard: every commit of steps 5 to 16 is a merge, so it prints nothing before and after; a direct commit on `integration` outside `CLAUDE.md` would print. Any other value: stop and report.
+
+- [ ] **Step 18: Commit `CLAUDE.md` as it was at `pins/integration-34b2be9`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+git show pins/integration-34b2be9:CLAUDE.md > CLAUDE.md
+git hash-object CLAUDE.md
+git add CLAUDE.md
+git commit -F "$B/msg-claude-1"
+git rev-parse HEAD^{tree}
+git status --porcelain
+```
+
+Expected: `546eb901e5cfc4783e0636886e5cefb989056f20`, then `[integration <sha>] docs: carry CLAUDE.md over from pins/integration-34b2be9 (nga-col.43.13)` ` 1 file changed, 224 insertions(+)` and ` create mode 100644 CLAUDE.md`, the tree `f990989876a857a5855c1e41db346b99dc369244`, and no status line.
+
+- [ ] **Step 19: Edit `CLAUDE.md` for the `petafab` base**
+
+Each edit replaces exactly one known text, so the script stops on an `AssertionError` before it writes when the file differs from step 18.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+c() { grep -cF -- "$1" CLAUDE.md; }
+echo "before: rows=$(sed -n '/^## Branches/,/^## Gate/p' CLAUDE.md | grep -c 'onto `main`') petafab-row=$(c '| `petafab` | Mirror of `upstream/petafab`. Base of the queue. | Fast-forward only. No fork commits. |') utf-row=$(c 'Fixes of upstream tests that fail on `petafab` (nga-col.45)') check=$(c "git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'") new-topic=$(c 'A new topic starts from `petafab`') step1=$(c '`petafab` to `upstream/petafab`. If `petafab` does not fast-forward') step3=$(c 'in this order: `upstream-test-fixes`, `device-lost`') step4=$(c 'Replace `integration` with the new `petafab`') back=$(c 'base can move back to `main`') gate-main=$(sed -n '/^## Gate/,/^## When a check fails/p' CLAUDE.md | grep -c '`main`')"
+python3 - CLAUDE.md <<'EOF'
+import sys
+
+path = sys.argv[1]
+s = open(path).read()
+
+
+def once(old, new):
+    global s
+    assert s.count(old) == 1, 'expected exactly one copy of: ' + old[:80]
+    s = s.replace(old, new)
+
+
+once('`main` is a fast-forward mirror of `upstream/main`. Every other branch except\n'
+     '`pr/16-device-diagnostics` is a patch queue on `main`. An upstream sync\n'
+     'replays that queue onto the new `main` and rebuilds `integration` from the\n'
+     'result. Between syncs, a topic gains new commits only.\n',
+     '`main` is a fast-forward mirror of `upstream/main`, and `petafab` one of\n'
+     '`upstream/petafab`. Every other branch except `pr/16-device-diagnostics` is a\n'
+     'patch queue on `petafab`. An upstream sync replays that queue onto the new\n'
+     '`petafab` and rebuilds `integration` from the result. Between syncs, a topic\n'
+     'gains new commits only.\n')
+once('| `main` | Mirror of `upstream/main` | Fast-forward only. No fork commits. |\n',
+     '| `main` | Mirror of `upstream/main` | Fast-forward only. No fork commits. |\n'
+     '| `petafab` | Mirror of `upstream/petafab`. Base of the queue. | Fast-forward only. No fork commits. |\n'
+     '| `upstream-test-fixes` | Fixes of upstream tests that fail on `petafab` (nga-col.45), and of `test_shader_install` under the linker '
+     'dependency file of CMake (nga-col.46) | Replay its commits onto `petafab`. Drop a commit that upstream has fixed in the meantime. |\n')
+assert s.count('onto `main`') == 8, 'expected 8 rows that replay onto main'
+s = s.replace('onto `main`', 'onto `petafab`')
+once('| Rebuild from the new `main` by `--no-ff` merges of the queue,', '| Rebuild from the new `petafab` by `--no-ff` merges of the queue,')
+once("  git log --first-parent --no-merges main..integration -- . ':!CLAUDE.md'\n",
+     "  git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'\n")
+once('  Do not put back an API, a field, or a signature that the new `main` removed.\n'
+     '  Before the rebuilt `integration` is committed, `git diff main integration`\n',
+     '  Do not put back an API, a field, or a signature that the new `petafab` removed.\n'
+     '  Before the rebuilt `integration` is committed, `git diff petafab integration`\n')
+once('- A new topic starts from `main`, gets its own branch, and joins the queue.\n',
+     '- A new topic starts from `petafab`, gets its own branch, and joins the queue.\n')
+once('1. `git fetch upstream`, then fast-forward `main` to `upstream/main`.\n',
+     '1. `git fetch upstream`, then fast-forward `main` to `upstream/main` and\n'
+     '   `petafab` to `upstream/petafab`. If `petafab` does not fast-forward,\n'
+     '   upstream rewrote it: stop and ask the owner.\n')
+once('3. Replay the queue onto the new `main`, in this order: `device-lost`,\n',
+     '3. Replay the queue onto the new `petafab`, in this order: `upstream-test-fixes`, `device-lost`,\n')
+once('4. Replace `integration` with the new `main`. Merge the queue branches with\n',
+     '4. Replace `integration` with the new `petafab`. Merge the queue branches with\n')
+once('   replays a recorded resolution of a joint that no single topic holds, such\n'
+     '   as the end of `present_case` from 65cf2ad (nga-col.33). After each merge,\n',
+     '   replays a recorded resolution of a joint between two topics. The merge of\n'
+     '   `linux-wsi` conflicts with `device-lost` and takes the resolution of the\n'
+     '   merge in `presentation-device-lost`. The merge of\n'
+     '   `presentation-device-lost` conflicts in the lines that its own commits\n'
+     '   change and takes the side of the topic. `main()` of\n'
+     '   `tests/startup_failures_test.cpp` from ffe55ac is a joint that no single\n'
+     '   topic holds (nga-col.33). After each merge,\n')
+once('5. Consumers move their pin to the new `integration` SHA.\n',
+     '5. Consumers move their pin to the new `integration` SHA.\n'
+     '\n'
+     'The base is `petafab` while `upstream/main` lacks its tip. Once\n'
+     '`git merge-base --is-ancestor upstream/petafab upstream/main` exits 0, the\n'
+     'base can move back to `main`: replay the queue onto `main`, and name `main`\n'
+     'as the base in this file again.\n')
+open(path, 'w').write(s)
+print('edited')
+EOF
+echo "after: rows=$(sed -n '/^## Branches/,/^## Gate/p' CLAUDE.md | grep -c 'onto `main`') petafab-row=$(c '| `petafab` | Mirror of `upstream/petafab`. Base of the queue. | Fast-forward only. No fork commits. |') utf-row=$(c 'Fixes of upstream tests that fail on `petafab` (nga-col.45)') check=$(c "git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'") new-topic=$(c 'A new topic starts from `petafab`') step1=$(c '`petafab` to `upstream/petafab`. If `petafab` does not fast-forward') step3=$(c 'in this order: `upstream-test-fixes`, `device-lost`') step4=$(c 'Replace `integration` with the new `petafab`') back=$(c 'base can move back to `main`') gate-main=$(sed -n '/^## Gate/,/^## When a check fails/p' CLAUDE.md | grep -c '`main`')"
+git hash-object CLAUDE.md
+git diff --stat
+```
+
+Expected:
+
+```
+before: rows=8 petafab-row=0 utf-row=0 check=0 new-topic=0 step1=0 step3=0 step4=0 back=0 gate-main=0
+edited
+after: rows=0 petafab-row=1 utf-row=1 check=1 new-topic=1 step1=1 step3=1 step4=1 back=1 gate-main=0
+```
+
+then the blob `6406ba9c1f20825a9961d42de186070696fa3ffd` and ` CLAUDE.md | 59 ++++++++++++++++++++++++++++++++++++++++++++++++-----------------` with ` 1 file changed, 37 insertions(+), 22 deletions(-)` (git scales the bar to the terminal width). `gate-main=0` before and after: the Gate section names no base, so nothing there changes (fifth acceptance criterion). On an `AssertionError`, the file is unchanged: stop and report it.
+
+- [ ] **Step 20: Commit the edits of `CLAUDE.md`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+git add CLAUDE.md
+git commit -F "$B/msg-claude-2"
+git rev-parse HEAD^{tree}
+git log --reverse --first-parent --format=%s petafab..integration | tail -2
+git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md' | wc -l
+git status --porcelain
+```
+
+Expected: `[integration <sha>] docs: base the queue on petafab, add the upstream-test-fixes topic (nga-col.43.13)`, the tree `fa741062e7d6ae62a000a7320d575d79a969fe97`, the two `docs:` subjects of steps 18 and 20 in that order, `0` (the branch check of the new `CLAUDE.md` prints nothing), and no status line.
+
+- [ ] **Step 21: Gate, suite build**
+
+The gate of `CLAUDE.md`, split into steps 21 to 24 so that each Bash call stays under its timeout. `F` adds `-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src` for an offline gate.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src)
+cmake -S . -B "$B/suite" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > "$B/suite.cfg" 2>&1 \
+  && cmake --build "$B/suite" > "$B/suite.build" 2>&1; echo "suite-build=$?"
+grep -c ': warning: ' "$B/suite.build"
+```
+
+Expected: `suite-build=0` and `0`. Measured 2026-12-01 on the trial tree: 143 build steps, no warning. A build failure fails the gate: stop and report `$B/suite.build`.
+
+- [ ] **Step 22: Gate, suite tests**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+timeout -k 5 540 ctest --test-dir "$B/suite" --timeout 120 > "$B/suite.ctest" 2>&1; echo "suite=$?"
+grep -E 'tests passed|Failed|\*\*\*' "$B/suite.ctest"
+```
+
+Expected: `suite=0`, then `88/89 Test #88: test_imgui_spirv_embedded .....................................***Skipped` with its time, and `100% tests passed, 0 tests failed out of 89`. Before Tasks 14 and 15, `test_startup_failures` and `test_shader_install` failed here; no exception applies now (Global Constraints, "Inherited failure"). If `test_command_context` is the only failed test, run this step once more and record the flake in the bd note of step 26. A second `test_command_context` failure in a row, or any other failed test, fails the gate: stop and report `$B/suite.ctest`.
+
+- [ ] **Step 23: Gate, Release run**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src)
+cmake -S . -B "$B/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 \
+  && cmake --build "$B/rel" --target test_startup_failures test_debug_utils > "$B/rel.build" 2>&1 \
+  && timeout -k 5 300 ctest --test-dir "$B/rel" -R '^test_(startup_failures|debug_utils)' --timeout 120 > "$B/rel.ctest" 2>&1; echo "release=$?"
+grep -E 'tests passed|Failed|\*\*\*' "$B/rel.ctest"
+```
+
+Expected: `release=0`, then `15/15 Test #74: test_startup_failures_validation_forwarding ...................***Skipped` with its time (builds with `NDEBUG` have no validation), and `100% tests passed, 0 tests failed out of 15`. Any failed test fails the gate: stop and report `$B/rel.ctest`.
+
+- [ ] **Step 24: Gate, examples build**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src)
+cmake -S . -B "$B/ex" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > "$B/ex.cfg" 2>&1; echo "ex-cfg=$?"
+cmake --build "$B/ex" -- -k 0 > "$B/ex.build" 2>&1; echo "ex-build=$?"
+grep '^FAILED:' "$B/ex.build"
+grep -c 'Linking CXX executable examples/imgui/example_imgui' "$B/ex.build"
+```
+
+Expected: `ex-cfg=0`, `ex-build=1`, exactly one `FAILED:` line, `FAILED: [code=1] examples/CMakeFiles/NoGraphicsAPI_example_support.dir/common/example_window_win32.cpp.o` (ninja ends it with one space), and `1`: the SDL3 example links. The gate passes with `suite=0`, `release=0` and that one `FAILED:` line (`CLAUDE.md`, "Gate"). Another `FAILED:` line, or none, fails the gate: fix it on its topic and merge again, or record the new exception in `CLAUDE.md` with its reason and ask the owner (eighth acceptance criterion). Stop and report `$B/ex.build` in either case.
+
+- [ ] **Step 25: Refresh the compile database of the main checkout**
+
+`CLAUDE.md`, "clangd": the database names the source files of the old tree, and `petafab` and the replayed topics add source files.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+grep -c '"file":' compile_commands.json
+git status --porcelain
+```
+
+Expected: `clangd=0`, `70` (step 1: `50`), and no status line: `.gitignore` of `petafab` ignores `/build*/` and `/compile_commands.json`. Measured 2026-12-01 in a fresh build directory of the trial tree; an existing `build-clangd` cache gives the same count.
+
+- [ ] **Step 26: Record the task in the bd notes**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+{
+    echo "Task 13: integration rebuilt on petafab $(git rev-parse --short petafab). New tip: $(git rev-parse integration). Old tip: pins/integration-34b2be9."
+    echo "Merges, in order, each with the measured topic tip as second parent:"
+    git log --reverse --first-parent --format='%h %s' petafab..integration
+    echo "Conflicts: linux-wsi (with device-lost) took the files of the presentation-device-lost merge 2bcf31e; presentation-device-lost took the topic side (a merge with base 2bcf31e, the same lines as 2bcf31e..ce23312); presentation-pr/16 took the ffe55ac main() joint (nga-col.33), present_case equal to pins/integration-34b2be9. git rerere status printed nothing after each merge commit."
+    for n in 03 10 11; do echo "merge-$n log:"; cat "$B/merge-$n.log"; done
+    echo "Dropped commits: none in any topic (bd notes of nga-col.43.2 to .12, .14, .15). Each merge message says so."
+    echo "Fork diff: decl of storage_input_output16 0 (old 2), examples/NoGraphicsAPI_slang.cmake 0 (old 1). Branch check: empty."
+    echo "Gate:"
+    grep -E 'tests passed|Failed|\*\*\*' "$B/suite.ctest" "$B/rel.ctest"
+    grep '^FAILED:' "$B/ex.build"
+    echo "compile_commands.json entries: $(grep -c '"file":' compile_commands.json)"
+} > "$B/note.txt"
+bd note nga-col.43.13 --file "$B/note.txt"; echo "note=$?"
+```
+
+Expected: `note=0`. Add a line on a `test_command_context` rerun of step 22 to `$B/note.txt` before this step when one happened. No commit: steps 5 to 20 wrote the commits.
+
+- [ ] **Step 27: Clean up and check the main checkout**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=${B:?set B to the path that step 1 printed}
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git status --porcelain
+git rev-parse --abbrev-ref HEAD
+git rerere status
+test -e "$(git rev-parse --git-path MERGE_HEAD)" && echo "merge open" || echo "no merge open"
+```
+
+Expected: `clean`, no status line (last acceptance criterion), `integration`, nothing from `git rerere status`, and `no merge open`. Do not push: the section "Finish" asks the owner.
 
 ---
 
