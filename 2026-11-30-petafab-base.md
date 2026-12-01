@@ -3755,8 +3755,8 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 
 ### Task 12: Recreate `presentation-imgui` on the replayed parents
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** bfdbad3d86f4e933e35f69b678be61caebb11c5b
 
 **Deliverable:** The branch `presentation-imgui` is a merge of the replayed `linux-wsi` and `imgui-backend`, plus its own commits replayed on top, with the SDL3 example built through `cmake/NoGraphicsAPI_slang_flags.cmake`.
 
@@ -3767,11 +3767,17 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 - `git rerere status` prints nothing after the merge, and each file that rerere resolved passed the rerere check of the Global Constraints.
 - With `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON`, `ctest -R '^test_(imgui_|startup_failures)'` passes, and an examples build compiles the target `example_imgui`. The 2 inherited checks of bug nga-col.45 do not count (Global Constraints, "Inherited failure").
 
-**Files (expected):**
-- Modify: `examples/CMakeLists.txt`
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `tests/startup_failures_test.cpp`
-- Modify: `docs/vulkan-support.md`
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (through `git switch -C` onto `linux-wsi`)
+- Modify: `tests/startup_failures_test.cpp` (through `git switch -C` onto `linux-wsi`)
+- Modify: `docs/vulkan-support.md` (through `git switch -C` onto `linux-wsi`)
+- Modify: `docs/building.md` (through `git switch -C` onto `linux-wsi`)
+- Modify: `README.md` (through `git switch -C` and the merge of `imgui-backend`; both parents edit it, no conflict)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (through `git switch -C` and the merge; both parents edit it, no conflict)
+- Modify: `tests/CMakeLists.txt` (through `git switch -C` and the merge; both parents edit it, no conflict)
+- Modify: `examples/CMakeLists.txt` (through the merge, which brings the include of `cmake/NoGraphicsAPI_slang_flags.cmake`, and the cherry-picks of `a15f330` and `e1a4ca3`)
+- Create: `examples/imgui/CMakeLists.txt` (through the cherry-pick of `a15f330`)
+- Create: `examples/imgui/imgui_example.cpp` (through the cherry-picks of `a15f330`, `1e8b1f7` and `81f9ebd`)
 
 **Interfaces:**
 - Consumes: branches `linux-wsi` (Task 4 Produces) and `imgui-backend` (Task 9 Produces). `cmake/NoGraphicsAPI_slang_flags.cmake` (Task 9 Produces). Tag `pre-petafab/presentation-imgui` (Task 1 Produces).
@@ -3780,6 +3786,268 @@ Expected: the notes text, which ends with 30 range-diff lines: 26 `=`, 2 `!` (pa
 **Assumptions:**
 - A1: the worktree `.worktrees/presentation-imgui` holds the branch (source: `git worktree list`, 2026-11-30).
 - A2: the first merge is `910f4a4 merge: imgui-backend into presentation-imgui` (source: `git log --merges`, 2026-11-30).
+- A3: the old branch starts at `c835c44` of the pre-petafab `linux-wsi`. It merged `imgui-backend` five times (`910f4a4`, `29e7f34`, `7ac760e`, `6f131e4`, `018156b`) and `linux-wsi` once (`79665f4`). Only `910f4a4` resolved a conflict, in `tests/CMakeLists.txt` (source: `git show --cc` of each merge, task specifier, 2026-12-01). The recreation makes one merge: the replayed `linux-wsi` is the first parent, as `c835c44` was, and the replayed `imgui-backend` the second.
+- A4: `git merge-tree --write-tree linux-wsi imgui-backend` on `bfdbad3` and `68d6baf` exits 0 with the tree `f74cff744a683926740af74286c6829b4ba3b792`: the merge has no conflict, so rerere replays nothing. In a trial in a detached scratch worktree with `rerere.enabled=false`, the 4 own commits cherry-pick with no conflict onto that merge, to the tree `6f7fe5bc121d956d357753536984c8bfa805aaeb`, and each keeps its patch id, its author, its author date and its message (source: task specifier, trial, 2026-12-01).
+- A5: in a Debug build of the trial result, `ctest -R '^test_(imgui_|startup_failures)'` runs 18 tests: `test_startup_failures` fails with only the 2 inherited `FAIL:` lines of nga-col.45, `test_imgui_spirv_embedded` skips, and the other 16 pass. An examples build compiles `example_imgui`, with one warning, `-Wsign-conversion` in `src/NoGraphicsAPI.cpp` on an upstream line of `9b4e419` (source: task specifier, trial, 2026-12-01).
+- A6: `examples/CMakeLists.txt` of `imgui-backend` (Task 9) includes `cmake/NoGraphicsAPI_slang_flags.cmake` on its first line, and `examples/imgui/CMakeLists.txt` of the own commits names no Slang file. So the merge alone puts `example_imgui` under the fork file, and no own commit needs an edit (source: `git grep -n NoGraphicsAPI_slang` on `imgui-backend` and on the trial result, 2026-12-01).
+- A7: the 4 own commits have author and committer dates of 2026-10-28. The date 2026-11-30 in the second acceptance criterion is the day of the count, and the count `4` holds (source: `git log --format='%ad %cd'`, 2026-12-01).
+
+Each bash block that uses `W` sets it. Each bash block after step 1 that uses `B` sets it to the path that step 1 printed: the line `B=${B:?...}` stops the step when `B` is empty. Give each step that builds or runs tests a 600000 ms timeout.
+
+- [ ] **Step 1: Check the worktree and the refs, measure the RED values and make the scratch directory**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse presentation-imgui pre-petafab/presentation-imgui linux-wsi imgui-backend petafab
+git -C "$W" merge-base --is-ancestor petafab linux-wsi; echo "linux-wsi-based=$?"
+git -C "$W" merge-base --is-ancestor petafab imgui-backend; echo "imgui-backend-based=$?"
+git -C "$W" rev-list --reverse --no-merges pre-petafab/presentation-imgui --not pre-petafab/linux-wsi pre-petafab/imgui-backend
+git -C "$W" merge-tree --write-tree linux-wsi imgui-backend; echo "merge-tree=$?"
+for r in linux-wsi imgui-backend petafab c835c44; do git -C "$W" merge-base --is-ancestor "$r" presentation-imgui; echo "$r=$?"; done
+git -C "$W" rev-list --count --merges petafab..presentation-imgui
+git -C "$W" ls-tree presentation-imgui examples/NoGraphicsAPI_slang.cmake | wc -l
+git -C "$W" grep -n 'NoGraphicsAPI_slang\.cmake' presentation-imgui | wc -l
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+test -d /tmp/imgui-ref/src || git clone -q --depth 1 --branch v1.93.0-docking https://github.com/ocornut/imgui.git /tmp/imgui-ref/src
+git -C /tmp/imgui-ref/src rev-parse HEAD
+```
+
+Expected, in order:
+
+- no status line, then `presentation-imgui`
+- `018156b367f66a6b3662c07a49f04a2b986bb7c8` twice, `bfdbad3d86f4e933e35f69b678be61caebb11c5b`, `68d6baf0248312118e4d44e05fabf8a38b149710` and `0e1ef38dc43bfed5015d9828d85096121b128630`
+- `linux-wsi-based=0` and `imgui-backend-based=0`
+- the 4 own commits, oldest first: `a15f330f0f3a324f93575d0e07a5339cb74f2296`, `1e8b1f7a3ef974f12b68a77b64bfa0fef3d8fa91`, `81f9ebd2eb4af97dbfa837e2e5531580bf08dc8c` and `e1a4ca30a61aeb263e9f54b277d2795ed1e84761`
+- `f74cff744a683926740af74286c6829b4ba3b792` and `merge-tree=0`
+- the RED values of the old branch: `linux-wsi=1`, `imgui-backend=1`, `petafab=1` and `c835c44=0`
+- `6` merges since `petafab`, then `1` for the old Slang file, then `4` lines that name `NoGraphicsAPI_slang.cmake`
+- the `B=` line, then `b916186e66aa3c02b72c6ca17455516512ed8049`
+
+Any other sha, a status line, or `merge-tree=1`: stop and report. A parent moved after the steps were measured (Task 4 is in review), and the trees of steps 4 and 5 no longer apply.
+
+- [ ] **Step 2: Move the branch to the replayed `linux-wsi`**
+
+The tag `pre-petafab/presentation-imgui` keeps the old tip (Task 1).
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+git -C "$W" switch -C presentation-imgui linux-wsi
+git -C "$W" rev-parse HEAD pre-petafab/presentation-imgui
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" status --porcelain
+```
+
+Expected: git reports that it switched to and reset the branch `presentation-imgui`. Then `bfdbad3d86f4e933e35f69b678be61caebb11c5b` and `018156b367f66a6b3662c07a49f04a2b986bb7c8`, then `presentation-imgui`, and no status line.
+
+- [ ] **Step 3: Write the merge message**
+
+```bash
+B=${B:?set B to the path that step 1 printed}
+cat > "$B/msg-merge.txt" <<'EOF'
+merge: imgui-backend into presentation-imgui (nga-col.43.12)
+
+Recreate presentation-imgui on petafab. The replayed linux-wsi is the
+first parent and the replayed imgui-backend the second, as in the first
+merge 910f4a4 of pre-petafab/presentation-imgui. The old branch merged
+imgui-backend five times and linux-wsi once. This one merge of the two
+replayed topics replaces those six merges.
+
+Both topics edit README.md, include/NoGraphicsAPI/NoGraphicsAPI.hpp and
+tests/CMakeLists.txt, in places apart from each other, so the merge has
+no conflict and rerere replays no resolution. examples/CMakeLists.txt of
+imgui-backend includes cmake/NoGraphicsAPI_slang_flags.cmake, so the
+SDL3 example of the own commits builds under the fork flag file.
+EOF
+echo written
+```
+
+Expected: `written`. Then add the attribution lines that your session carries to the end of `$B/msg-merge.txt` with the Edit tool, as its last paragraph after one empty line (Global Constraints, commit messages).
+
+- [ ] **Step 4: Merge `imgui-backend` with `--no-ff`**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+B=${B:?set B to the path that step 1 printed}
+cd "$W"
+git merge --no-ff -F "$B/msg-merge.txt" imgui-backend > "$B/merge.log" 2>&1; echo "merge=$?"
+grep -cE 'CONFLICT|previous resolution' "$B/merge.log"
+grep -E '^Merge made by' "$B/merge.log"
+git rerere status
+git rev-parse HEAD^{tree}
+git log -1 --format='%P%n%s'
+git status --porcelain
+```
+
+Expected: `merge=0`, `0`, `Merge made by the 'ort' strategy.`, nothing from `git rerere status`, the tree `f74cff744a683926740af74286c6829b4ba3b792` that step 1 measured, the parents `bfdbad3d86f4e933e35f69b678be61caebb11c5b 68d6baf0248312118e4d44e05fabf8a38b149710`, the subject `merge: imgui-backend into presentation-imgui (nga-col.43.12)`, and no status line. No file was resolved, by hand or by rerere, so the rerere check of the Global Constraints has no file to compare.
+
+If `merge=1`, run `git diff --name-only --diff-filter=U` and `cat "$B/merge.log"`, then `git merge --abort`, then stop and report both outputs: step 1 measured no conflict.
+
+- [ ] **Step 5: Replay the 4 own commits**
+
+`git cherry-pick` keeps the author, the author date and the message of each commit.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+B=${B:?set B to the path that step 1 printed}
+cd "$W"
+git cherry-pick a15f330f0f3a324f93575d0e07a5339cb74f2296 1e8b1f7a3ef974f12b68a77b64bfa0fef3d8fa91 \
+    81f9ebd2eb4af97dbfa837e2e5531580bf08dc8c e1a4ca30a61aeb263e9f54b277d2795ed1e84761 > "$B/cherry-pick.log" 2>&1; echo "cherry-pick=$?"
+grep -cE 'CONFLICT|previous resolution' "$B/cherry-pick.log"
+git status --porcelain
+git rerere status
+git rev-parse HEAD^{tree}
+git log --format='%ad %s' --date=iso-strict -4
+```
+
+Expected: `cherry-pick=0`, `0`, no status line, nothing from `git rerere status`, the tree `6f7fe5bc121d956d357753536984c8bfa805aaeb`, then these 4 lines:
+
+```
+2026-10-28T16:54:06+02:00 refactor(imgui): place the example subdirectory away from lines that other topics edit (nga-col.16)
+2026-10-28T16:29:59+02:00 refactor(imgui): create the example frame resources in loops (nga-col.16)
+2026-10-28T16:23:53+02:00 fix(imgui): recreate the example swapchain after a window resize (nga-col.16)
+2026-10-28T16:18:10+02:00 feat(imgui): show the ImGui demo window in an SDL3 example (nga-col.16)
+```
+
+If `cherry-pick=1`, run `cat "$B/cherry-pick.log"` and `git diff --name-only --diff-filter=U`, then `git cherry-pick --abort`, then stop and report both outputs: the trial replayed all 4 with no conflict.
+
+- [ ] **Step 6: Compare the replayed commits with the old ones**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+B=${B:?set B to the path that step 1 printed}
+cd "$W"
+python3 - <<'EOF' | tee "$B/pairs.txt"
+import subprocess
+
+
+def run(*args, stdin=None):
+    return subprocess.run(args, check=True, capture_output=True, text=True, input=stdin).stdout
+
+
+old = run("git", "rev-list", "--reverse", "--no-merges", "pre-petafab/presentation-imgui", "--not", "pre-petafab/linux-wsi", "pre-petafab/imgui-backend").split()
+new = run("git", "rev-list", "--reverse", "--no-merges", "presentation-imgui", "--not", "linux-wsi", "imgui-backend").split()
+assert len(old) == len(new) == 4, (old, new)
+meta = "--format=%an <%ae>%n%ad%n%B"
+for o, n in zip(old, new):
+    patch_old = run("git", "patch-id", "--stable", stdin=run("git", "show", o)).split()[0]
+    patch_new = run("git", "patch-id", "--stable", stdin=run("git", "show", n)).split()[0]
+    meta_old = run("git", "log", "-1", "--date=raw", meta, o)
+    meta_new = run("git", "log", "-1", "--date=raw", meta, n)
+    print(o[:7], "->", n[:7], "patch", "same" if patch_old == patch_new else "differs",
+          "author-and-message", "same" if meta_old == meta_new else "differs")
+EOF
+```
+
+Expected: 4 lines, `a15f330 -> <new>`, `1e8b1f7 -> <new>`, `81f9ebd -> <new>` and `e1a4ca3 -> <new>`, each ending `patch same author-and-message same`. Any `differs`: stop and report the line.
+
+- [ ] **Step 7: Build and run the ImGui and startup tests in a Debug build**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+B=${B:?set B to the path that step 1 printed}
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON \
+    -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_imgui_backend test_startup_failures > "$B/dbg.build" 2>&1; echo build=$?
+timeout -k 5 540 ctest --test-dir "$B/dbg" -R '^test_(imgui_|startup_failures)' --timeout 120 --output-on-failure > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'tests passed|\*\*\*' "$B/dbg.ctest"
+grep -E '^FAIL:' "$B/dbg.ctest" | cut -d'[' -f1
+```
+
+Expected: `cfg=ok`, `build=0`, `ctest=8`, then three lines: `test_startup_failures` ends `***Failed`, `test_imgui_spirv_embedded` ends `***Skipped` (its header records another slangc version), and `94% tests passed, 1 tests failed out of 18`. Then exactly the 2 inherited lines of bug nga-col.45, each with one trailing space:
+
+```
+FAIL: available and optional extensions are omitted from the diagnostic 
+FAIL: all missing required extensions are listed 
+```
+
+With only these 2 `FAIL:` lines the criterion passes (Global Constraints, "Inherited failure"). `test_startup_failures_present`, `test_startup_failures_validation_forwarding` and the 13 `test_imgui_backend_*` cases pass. No petafab build of this branch existed before step 4, so this run has no earlier value: steps 1 and 9 carry the RED values. Any other `FAIL:` line, another `***` line, or another count: stop and report.
+
+- [ ] **Step 8: Build the target `example_imgui`**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui
+B=${B:?set B to the path that step 1 printed}
+cmake -S "$W" -B "$B/ex" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON \
+    -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > "$B/ex.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/ex" --target example_imgui > "$B/ex.build" 2>&1; echo build=$?
+grep -E '(warning|error):' "$B/ex.build"
+test -x "$B/ex/examples/imgui/example_imgui" && echo exe=ok
+```
+
+Expected: `cfg=ok`, `build=0`, one warning line, `<W>/src/NoGraphicsAPI.cpp:1796:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]`, then `exe=ok`. The warning is on an upstream line of `9b4e419` and is not this task's to fix. A warning or error line in a file under `examples/imgui/` or `utility/`: stop and report it. When the configure fails on `find_package(SDL3 REQUIRED CONFIG)`, stop and report: the examples build needs SDL3 with its CMake config package.
+
+- [ ] **Step 9: Check the acceptance criteria**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+for r in linux-wsi imgui-backend pre-petafab/linux-wsi pre-petafab/imgui-backend c835c44 petafab; do git merge-base --is-ancestor "$r" presentation-imgui; echo "$r=$?"; done
+git rev-list --count petafab..presentation-imgui
+git rev-list --count --merges petafab..presentation-imgui
+git rev-list --count --no-merges presentation-imgui --not linux-wsi imgui-backend
+git ls-tree presentation-imgui examples/NoGraphicsAPI_slang.cmake | wc -l
+git grep -n 'NoGraphicsAPI_slang_flags\.cmake' presentation-imgui -- examples/CMakeLists.txt
+git grep -n 'NoGraphicsAPI_slang\.cmake' presentation-imgui | wc -l
+git diff --name-only imgui-backend presentation-imgui
+git -C .worktrees/presentation-imgui rerere status
+git -C .worktrees/presentation-imgui status --porcelain
+```
+
+Expected, with the value of step 1 before each arrow where it differs:
+
+- `linux-wsi=1` -> `linux-wsi=0` and `imgui-backend=1` -> `imgui-backend=0`: both replayed parents are ancestors
+- `pre-petafab/linux-wsi=1` and `pre-petafab/imgui-backend=1`: neither old tag is an ancestor. The old branch did not hold either tip either, so `c835c44=0` -> `c835c44=1` is the line that tells the old base from the new one: `c835c44` is a commit of the pre-petafab `linux-wsi`, and the old branch started there
+- `petafab=1` -> `petafab=0`
+- `43` -> `48`: the 12 commits of `linux-wsi`, the 31 of `imgui-backend`, the merge of step 4 and the 4 commits of step 5
+- `6` -> `1` merges since `petafab`
+- `37` -> `4`: the own commits. Before, the old branch holds the pre-petafab commits of both parents
+- `1` -> `0`
+- one line, `presentation-imgui:examples/CMakeLists.txt:1:include(${PROJECT_SOURCE_DIR}/cmake/NoGraphicsAPI_slang_flags.cmake)`
+- `4` -> `0`
+- these 10 files, the topic diff of `linux-wsi` and the 3 files of the own commits:
+
+```
+README.md
+docs/building.md
+docs/vulkan-support.md
+examples/CMakeLists.txt
+examples/imgui/CMakeLists.txt
+examples/imgui/imgui_example.cpp
+include/NoGraphicsAPI/NoGraphicsAPI.hpp
+src/NoGraphicsAPI.cpp
+tests/CMakeLists.txt
+tests/startup_failures_test.cpp
+```
+
+- nothing from `git rerere status`, and no status line.
+
+Any other value: stop and report.
+
+- [ ] **Step 10: Record and clean up**
+
+```bash
+B=${B:?set B to the path that step 1 printed}
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+{
+    echo "Recreation of presentation-imgui on petafab $(git rev-parse --short petafab): first parent linux-wsi $(git rev-parse --short linux-wsi), then one --no-ff merge of imgui-backend $(git rev-parse --short imgui-backend)."
+    echo "The merge had no conflict, and rerere replayed no resolution: no file to check against the old joint 910f4a4."
+    echo "The 6 old merges 910f4a4, 29e7f34, 7ac760e, 6f131e4, 79665f4 and 018156b are replaced by this one merge."
+    echo "Own commits: 4 replayed with git cherry-pick and no conflict, none dropped. Old -> new (patch id, author, author date and message compared):"
+    cat "$B/pairs.txt"
+    echo "Debug, NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON, ctest -R '^test_(imgui_|startup_failures)': $(grep -E 'tests passed' "$B/dbg.ctest"). test_startup_failures fails only the 2 inherited checks of nga-col.45; test_imgui_spirv_embedded skipped."
+    echo "Examples build: example_imgui compiled. One warning, -Wsign-conversion in src/NoGraphicsAPI.cpp, on an upstream line of 9b4e419."
+    echo "examples/CMakeLists.txt includes cmake/NoGraphicsAPI_slang_flags.cmake (from imgui-backend); examples/NoGraphicsAPI_slang.cmake is absent."
+    echo "New tip: $(git rev-parse presentation-imgui)"
+} > "$B/notes.txt"
+cat "$B/notes.txt"
+bd note nga-col.43.12 --file "$B/notes.txt"
+tmp-rm "$B"
+```
+
+Expected: the notes text, with the 4 lines of step 6, then `bd note` confirms the update. No commit: steps 4 and 5 wrote the commits.
 
 ---
 
