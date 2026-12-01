@@ -588,8 +588,8 @@ Expected: `clean`, no status lines, and `device-lost`. The worktree `.worktrees/
 
 ### Task 4: Replay `linux-wsi` onto `petafab`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** 0e1ef38dc43bfed5015d9828d85096121b128630
 
 **Deliverable:** The branch `linux-wsi` holds its commits on top of `petafab`, with its conflicts in `docs/vulkan-support.md`, `src/NoGraphicsAPI.cpp` and `tests/startup_failures_test.cpp` resolved.
 
@@ -599,12 +599,14 @@ Expected: `clean`, no status lines, and `device-lost`. The worktree `.worktrees/
 - Each topic commit is compared with `petafab`'s startup reporting (`1d734a6`) and vsync (`8b810da`). A commit that they make redundant is dropped, with its reason recorded. Where the Linux surface path does not honor `DeviceDesc::vsync`, the task files a bead under nga-col and adds no code for it.
 - The topic diff holds no `storage_input_output16` and no file `examples/NoGraphicsAPI_slang.cmake`.
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp`
-- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp`
-- Modify: `docs/vulkan-support.md`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/startup_failures_test.cpp`
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (through the rebase; conflicts in `89f15d7` and `3b09f06`)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (through the rebase)
+- Modify: `docs/vulkan-support.md` (through the rebase; conflicts in `4d74e49` and `7fd2ff9`)
+- Modify: `README.md` (through the rebase; `7fd2ff9`, no conflict)
+- Modify: `docs/building.md` (through the rebase; `7fd2ff9`, no conflict)
+- Modify: `tests/CMakeLists.txt` (through the rebase)
+- Modify: `tests/startup_failures_test.cpp` (through the rebase; conflict in `6b67f4f`)
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-petafab/linux-wsi` (source: Task 1 Produces). `DeviceDesc::vsync`, `set_swapchain_vsync` (source: existing on `petafab`, `8b810da`).
@@ -613,6 +615,642 @@ Expected: `clean`, no status lines, and `device-lost`. The worktree `.worktrees/
 **Assumptions:**
 - A1: the worktree `.worktrees/linux-wsi` holds `linux-wsi` (source: `git worktree list`, 2026-11-30).
 - A2: the topic has 12 commits on `main` (source: `git rev-list --count main..linux-wsi`, 2026-11-30).
+- A3: the replay onto `petafab` `0e1ef38` stops on 5 commits: `89f15d7` and `3b09f06` in `src/NoGraphicsAPI.cpp`, `6b67f4f` in `tests/startup_failures_test.cpp`, `4d74e49` and `7fd2ff9` in `docs/vulkan-support.md`. The other 7 apply with no conflict (source: trial rebase in a detached scratch worktree with rerere off, 2026-12-01).
+- A4: the rerere cache of this clone holds no resolution of these 5 conflicts. Its entries that name this topic's code belong to the `presentation-pr/16` joint, and the entries written on 2026-12-01 hold conflicts of other topics (source: the conflict hunks of the 9 preimages under `.git/rr-cache`, 2026-12-01). Other tasks of this epic add entries while it runs. Steps 4, 7, 10, 13 and 16 check a replayed resolution all the same.
+- A5: in a Debug build of the replayed topic, `test_startup_failures` fails only the 2 inherited checks of nga-col.45, and `test_startup_failures_present` and `test_startup_failures_validation_forwarding` pass (source: Debug build of the trial replay, 2026-12-01).
+
+- [ ] **Step 1: Check the worktree, measure the RED values and make the scratch directory**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/linux-wsi
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$W" rev-parse linux-wsi pre-petafab/linux-wsi
+git -C "$W" rev-list --count main..linux-wsi
+git -C "$W" rev-parse petafab
+git -C "$W" merge-base --is-ancestor petafab linux-wsi; echo "based=$?"
+git -C "$W" show petafab:tests/CMakeLists.txt | grep -c 'add_test(NAME test_startup_failures_present '
+git -C "$W" diff petafab linux-wsi | grep -c storage_input_output16
+git -C "$W" diff --name-only petafab linux-wsi -- examples/NoGraphicsAPI_slang.cmake | wc -l
+B=$(mktemp -d /tmp/nga-petafab.XXXX); echo "B=$B"
+```
+
+Expected: no status lines, `linux-wsi`, two equal shas `a30e42b3f0168f65ee624b0a2a3b0719514052f5`, `12`, `0e1ef38dc43bfed5015d9828d85096121b128630`, `based=1`, `0`, `12`, `1`, and the `B=` line. Otherwise stop and report. `based=1` is the RED value of the first acceptance criterion. The `0` says that `petafab` registers no `test_startup_failures_present`. `12` and `1` are the RED values of the fourth criterion: before the replay, the topic diff against `petafab` undoes `petafab`'s own changes. Every later step uses `W` and `B`: set them again to the same values when the shell did not keep them.
+
+- [ ] **Step 2: Start the rebase**
+
+```bash
+GIT_EDITOR=true git -C "$W" rebase --onto petafab main linux-wsi
+git -C "$W" status --porcelain
+```
+
+Expected: the rebase stops at `Rebasing (1/12)` with `CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp` and `error: could not apply 89f15d7... feat(wsi): Linux WSI callbacks and surface extent`. This clone has `rerere.enabled`, so git also prints `Recorded preimage for 'src/NoGraphicsAPI.cpp'`, or `Resolved 'src/NoGraphicsAPI.cpp' using previous resolution.` Either is fine: step 4 checks the result. The status prints exactly these 2 lines:
+
+```
+M  include/NoGraphicsAPI/NoGraphicsAPI.hpp
+UU src/NoGraphicsAPI.cpp
+```
+
+If another file is conflicted, run `git -C "$W" rebase --abort`, then stop and report: `petafab` moved since this step was written.
+
+- [ ] **Step 3: Resolve `src/NoGraphicsAPI.cpp` in commit `89f15d7`**
+
+The conflict is in the presentation check of `create_device`. `petafab` (`2075d4a`) made surface maintenance optional and removed the line that reported `VK_KHR_surface_maintenance1 or VK_EXT_surface_maintenance1` as missing. The topic adds a `VK_KHR_win32_surface` check for a device without a `create_surface` callback right above that line, which was context on `main`. The `petafab` side of the block is empty. The resolution keeps the topic side minus its last 2 lines, the maintenance requirement.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+python3 - "$W/src/NoGraphicsAPI.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 4')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 89f15d7 ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 89f15d7 ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+keep = ('        if (!callback_surface && !has_name({instance_extensions, instance_extension_count}, VK_KHR_WIN32_SURFACE_EXTENSION_NAME))\n'
+        '            missing_extensions[missing_extension_count++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;\n')
+drop = ('        if (!khr_surface_maintenance1 && !ext_surface_maintenance1)\n'
+        '            missing_extensions[missing_extension_count++] = "VK_KHR_surface_maintenance1 or VK_EXT_surface_maintenance1";\n')
+assert ours == '', 'the petafab side is not the one this step was written for'
+assert theirs == keep + drop, 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + keep + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Before: `3`. Then `resolved`. After: `0`. If an `AssertionError` prints, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0` and the script prints `no conflict markers`. Then go on to step 4, which checks that resolution.
+
+- [ ] **Step 4: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add src/NoGraphicsAPI.cpp
+diff <(git -C "$W" show --format= 89f15d7 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`, the comparison prints the lines of `src/NoGraphicsAPI.cpp` and no `same`. After: only `same`. The maintenance lines were context of `89f15d7`, not added lines, so leaving them out changes no added or removed line. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 5: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg1" <<'EOF'
+feat(wsi): Linux WSI callbacks and surface extent
+
+DeviceDesc gains instance_extensions, instance_extension_count,
+create_surface, drawable_extent and wsi_user. A non-null create_surface
+replaces the Win32 window path, so a Linux consumer (Wayland, X11) creates
+the VkSurfaceKHR itself and the device owns it. surface_extent asks
+drawable_extent when the surface reports UINT_MAX (Wayland). Null callbacks
+keep the Win32 path unchanged.
+
+Split from torus-engine third_party/patches/0001-linux-wsi-callbacks.patch.
+This commit builds without the validation commit, so it can go upstream
+alone.
+
+Replayed onto petafab (nga-col.43.4). Resolved src/NoGraphicsAPI.cpp:
+petafab (2075d4a) makes surface maintenance optional and no longer
+reports "VK_KHR_surface_maintenance1 or VK_EXT_surface_maintenance1" as
+a missing instance extension. The resolution keeps the VK_KHR_win32_surface
+check of this commit for a device without a create_surface callback and
+leaves the maintenance requirement out. On main that requirement was
+context of this commit, not part of it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01GoJ5vHqfweLRDiAkcHiej9
+EOF
+git -C "$W" commit -F "$B/msg1"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `89f15d7` with one paragraph added before its trailers. Expected: the commit prints `[detached HEAD <sha>] feat(wsi): Linux WSI callbacks and surface extent`. The rebase applies `(2/12)` to `(4/12)` with no conflict, then stops at `Rebasing (5/12)` with `CONFLICT (content): Merge conflict in tests/startup_failures_test.cpp` and `error: could not apply 6b67f4f... test(wsi): cover Linux presentation, validation=false and forwarding`. The status prints exactly these 2 lines:
+
+```
+M  tests/CMakeLists.txt
+UU tests/startup_failures_test.cpp
+```
+
+A conflict at `(2/12)` to `(4/12)`, or in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 6: Resolve `tests/startup_failures_test.cpp` in commit `6b67f4f`**
+
+The file holds 2 conflict blocks. Block 1: the topic replaces `petafab`'s `TEST_CREATE(vkCreateInstance, ...)` with its own `test_vkCreateInstance`, which records the enabled layers and whether `VK_EXT_debug_utils` is on, and it carries the `TEST_CREATE(vkCreateDevice, ...)` lines of `main`. `petafab` (`8a6e30a`) removed those lines: it defines its own `test_vkCreateDevice` below the macros, which injects the failure and counts the device. The resolution keeps the topic's `test_vkCreateInstance` and its blank line, and drops the topic's 2 `TEST_CREATE(vkCreateDevice, ...)` lines. Block 2: `petafab` (`e71b805`) adds `optional_capabilities` where the topic adds the Linux presentation and validation forwarding cases. Both sides share the closing brace after the block. The resolution keeps both, `petafab`'s function first, closed by its own brace and a blank line.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+python3 - "$W/tests/startup_failures_test.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 7')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n>>>>>>> 6b67f4f ') == 2, 'expected exactly two conflict blocks'
+out = []
+pos = 0
+for block in (1, 2):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 6b67f4f ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    out.append(s[pos:start])
+    if block == 1:
+        create_device = ('TEST_CREATE(vkCreateDevice, (VkPhysicalDevice physical, const VkDeviceCreateInfo* info, const VkAllocationCallbacks* allocator, VkDevice* device),\n'
+                         '    (physical, info, allocator, device), devices)\n')
+        assert ours.startswith('TEST_CREATE(vkCreateInstance, ') and len(ours.splitlines()) == 2, 'block 1: the petafab side is not the one this step was written for'
+        assert theirs.startswith('VkResult VKAPI_CALL test_vkCreateInstance(') and theirs.endswith('}\n\n' + create_device), 'block 1: the topic side is not the one this step was written for'
+        assert 'VkResult VKAPI_CALL test_vkCreateDevice(' in s, 'block 1: petafab no longer defines its own test_vkCreateDevice'
+        out.append(theirs[:-len(create_device)])
+    else:
+        assert ours.startswith('void optional_capabilities(gpu::Device* device) noexcept\n') and ours.endswith('    hide_optional_features = false;\n'), 'block 2: the petafab side is not the one this step was written for'
+        assert theirs.startswith('const char* const headless_extensions[]{') and theirs.endswith('    printf("Validation forwarding: %u failures\\n", failures);\n    return failures ? 1 : 0;\n#endif\n'), 'block 2: the topic side is not the one this step was written for'
+        assert s[end_line:].startswith('}\n\n#if defined(_WIN32)\n'), 'block 2: the line after the block is not the closing brace this step was written for'
+        out.append(ours + '}\n\n' + theirs)
+    pos = end_line
+out.append(s[pos:])
+open(path, 'w').write(''.join(out))
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/tests/startup_failures_test.cpp"
+```
+
+Before: `6`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 7 checks it.
+
+- [ ] **Step 7: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add tests/startup_failures_test.cpp
+diff <(git -C "$W" show --format= 6b67f4f | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`: the lines of `tests/startup_failures_test.cpp` and no `same`. After: only `same`. The `TEST_CREATE(vkCreateDevice, ...)` lines were context of `6b67f4f`, so dropping them changes no added or removed line. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 8: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg5" <<'EOF'
+test(wsi): cover Linux presentation, validation=false and forwarding
+
+No Linux test reached the create_surface, drawable_extent and
+instance_extensions callbacks, the null-surface failure, the
+validation flag, or the forwarding of validation messages.
+
+The present case uses VK_EXT_headless_surface first. When no GPU
+presents to it, it uses an unmapped X11 window through libxcb. On
+the owner's host, NVIDIA refuses headless presentation and RADV
+lacks the required extensions, so only the X11 path presents there.
+The case skips with 77 when neither surface works.
+
+The forwarding case submits a probe through vkSubmitDebugUtilsMessageEXT
+and skips under NDEBUG. Its ctest entry drops the "NoGraphicsAPI
+validation:" failure pattern because the probe prints that prefix.
+
+Replayed onto petafab (nga-col.43.4). Resolved
+tests/startup_failures_test.cpp in two places. petafab (8a6e30a) defines
+its own test_vkCreateDevice, which injects the failure and counts the
+device, so the resolution keeps the test_vkCreateInstance of this commit
+and drops the TEST_CREATE(vkCreateDevice, ...) lines that this commit
+carried from main. petafab (e71b805) adds optional_capabilities where
+this commit adds the Linux presentation and validation forwarding cases.
+The resolution keeps both, petafab's function first.
+
+Refs: torus-fqx.5.9
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+EOF
+git -C "$W" commit -F "$B/msg5"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `6b67f4f` with one paragraph added before its `Refs:` and `Co-Authored-By:` lines. Expected: the commit prints `[detached HEAD <sha>] test(wsi): cover Linux presentation, validation=false and forwarding`. The rebase stops at `Rebasing (6/12)` with `CONFLICT (content): Merge conflict in src/NoGraphicsAPI.cpp` and `error: could not apply 3b09f06... fix(wsi): name the Win32 surface extension with a string`. The status prints only `UU src/NoGraphicsAPI.cpp`. A conflict in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 9: Resolve `src/NoGraphicsAPI.cpp` in commit `3b09f06`**
+
+The same place as step 3. The `petafab` side now holds the 2 lines that step 3 kept. The topic side writes them with the string `"VK_KHR_win32_surface"` and carries the maintenance requirement of `main` after them. The resolution keeps the topic side minus its last 2 lines, the maintenance requirement, as in step 3.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+python3 - "$W/src/NoGraphicsAPI.cpp" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 10')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 3b09f06 ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 3b09f06 ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+keep = ('        if (!callback_surface && !has_name({instance_extensions, instance_extension_count}, "VK_KHR_win32_surface"))\n'
+        '            missing_extensions[missing_extension_count++] = "VK_KHR_win32_surface";\n')
+drop = ('        if (!khr_surface_maintenance1 && !ext_surface_maintenance1)\n'
+        '            missing_extensions[missing_extension_count++] = "VK_KHR_surface_maintenance1 or VK_EXT_surface_maintenance1";\n')
+assert ours == ('        if (!callback_surface && !has_name({instance_extensions, instance_extension_count}, VK_KHR_WIN32_SURFACE_EXTENSION_NAME))\n'
+                '            missing_extensions[missing_extension_count++] = VK_KHR_WIN32_SURFACE_EXTENSION_NAME;\n'), 'the petafab side is not the one this step was written for'
+assert theirs == keep + drop, 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + keep + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/src/NoGraphicsAPI.cpp"
+```
+
+Before: `3`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 10 checks it.
+
+- [ ] **Step 10: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add src/NoGraphicsAPI.cpp
+diff <(git -C "$W" show --format= 3b09f06 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`: the lines of `src/NoGraphicsAPI.cpp` and no `same`. After: only `same`. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 11: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg6" <<'EOF'
+fix(wsi): name the Win32 surface extension with a string
+
+VK_KHR_WIN32_SURFACE_EXTENSION_NAME is declared only by the Win32 platform
+header, and this file includes that header only on Windows. The Linux
+callback-surface path still has to compile the check. The enable site
+already uses this same string, which is what the macro expands to.
+
+Replayed onto petafab (nga-col.43.4). Resolved src/NoGraphicsAPI.cpp as
+in 89f15d7: petafab (2075d4a) no longer requires surface maintenance, so
+the resolution keeps the string form of the VK_KHR_win32_surface check
+and leaves the maintenance requirement out.
+EOF
+git -C "$W" commit -F "$B/msg6"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `3b09f06`, which has no trailers, with one paragraph added at its end. Expected: the commit prints `[detached HEAD <sha>] fix(wsi): name the Win32 surface extension with a string`. The rebase applies `(7/12)` and `(8/12)` with no conflict, then stops at `Rebasing (9/12)` with `CONFLICT (content): Merge conflict in docs/vulkan-support.md` and `error: could not apply 4d74e49... fix(wsi): recreate the swapchain on a Wayland resize in acquire (nga-col.22)`. The status prints exactly these 5 lines:
+
+```
+UU docs/vulkan-support.md
+M  include/NoGraphicsAPI/NoGraphicsAPI.hpp
+M  src/NoGraphicsAPI.cpp
+M  tests/CMakeLists.txt
+M  tests/startup_failures_test.cpp
+```
+
+A conflict at `(7/12)` or `(8/12)`, or in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 12: Resolve `docs/vulkan-support.md` in commit `4d74e49`**
+
+`petafab` (`fc868bb`) adds 2 lines on the color-attachment stages of the acquired view after the paragraph on `submit_and_present`. The topic adds its 3 lines on resize and `drawable_extent` at the same place. The resolution keeps both, `petafab`'s lines first.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/docs/vulkan-support.md"
+python3 - "$W/docs/vulkan-support.md" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 13')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 1 and s.count('\n=======\n') == 1 and s.count('\n>>>>>>> 4d74e49 ') == 1, 'expected exactly one conflict block'
+start = s.index('<<<<<<< HEAD\n')
+mid = s.index('\n=======\n', start) + 1
+end = s.index('>>>>>>> 4d74e49 ', mid)
+end_line = s.index('\n', end) + 1
+ours = s[start + len('<<<<<<< HEAD\n'):mid]
+theirs = s[mid + len('=======\n'):end]
+assert ours.startswith('The acquired view is a color attachment: ') and len(ours.splitlines()) == 2, 'the petafab side is not the one this step was written for'
+assert theirs == ('After a window resize on a surface with a fixed extent, call `get_drawable_extent()` before acquire. It marks the swapchain\n'
+                  'for recreation. On a surface without a fixed extent, such as Wayland, each acquire asks `DeviceDesc::drawable_extent` and\n'
+                  'recreates the swapchain when the extent changed.\n'), 'the topic side is not the one this step was written for'
+open(path, 'w').write(s[:start] + ours + theirs + s[end_line:])
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/docs/vulkan-support.md"
+```
+
+Before: `3`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 13 checks it.
+
+- [ ] **Step 13: Check the resolution against the old commit**
+
+```bash
+git -C "$W" add docs/vulkan-support.md
+diff <(git -C "$W" show --format= 4d74e49 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') && echo same
+```
+
+Before the `git add`: the lines of `docs/vulkan-support.md` and no `same`. After: only `same`. If `same` does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report the diff.
+
+- [ ] **Step 14: Commit the resolved commit and continue**
+
+```bash
+cat > "$B/msg9" <<'EOF'
+fix(wsi): recreate the swapchain on a Wayland resize in acquire (nga-col.22)
+
+A surface without a fixed extent, as on Wayland, reports no resize
+through acquire or present. Only get_drawable_extent compared the
+drawable_extent callback with the swapchain, so an app that read its
+window size directly kept the first swapchain size and stretched.
+
+recreate_swapchain now records whether the surface has a fixed extent.
+On a surface without one, acquire asks drawable_extent once per frame
+and recreates the swapchain when the extent changed. Fixed-extent
+surfaces pay one bool test and no extra Vulkan query.
+
+get_drawable_extent keeps its upstream side effect: it marks the
+swapchain for recreation. Win32 and X11 drivers need not return
+OUT_OF_DATE after a resize, so that side effect stays the resize
+signal there. The owner chose to keep it.
+
+The --present test gets a Wayland path through a wl_surface without a
+role, between the headless and X11 paths. It changes the window extent
+before frame 3 and calls only acquire.
+
+Replayed onto petafab (nga-col.43.4). Resolved docs/vulkan-support.md:
+petafab (fc868bb) adds two lines on the color-attachment stages of the
+acquired view where this commit adds its three lines on resize. The
+resolution keeps both, petafab's lines first.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97Re5m9kbnoX1kHALjm
+EOF
+git -C "$W" commit -F "$B/msg9"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+```
+
+The message is the original message of `4d74e49` with one paragraph added before its trailers. Expected: the commit prints `[detached HEAD <sha>] fix(wsi): recreate the swapchain on a Wayland resize in acquire (nga-col.22)`. The rebase applies `(10/12)` with no conflict, then stops at `Rebasing (11/12)` with `CONFLICT (content): Merge conflict in docs/vulkan-support.md` and `error: could not apply 7fd2ff9... docs(wsi): describe Linux presentation through the DeviceDesc WSI callbacks (nga-col.27)`. The status prints exactly these 3 lines:
+
+```
+M  README.md
+M  docs/building.md
+UU docs/vulkan-support.md
+```
+
+`README.md` and `docs/building.md` merge with no conflict. A conflict at `(10/12)`, or in another file: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 15: Resolve `docs/vulkan-support.md` in commit `7fd2ff9`**
+
+The file holds 2 conflict blocks. Block 1: `petafab` (`2075d4a`) rewrote 3 rows of the requirements table: Shader and layout features, Texture features, and Win32 WSI, which now names `VK_KHR_get_surface_capabilities2` and no longer requires the maintenance extensions. The topic carries the Shader and Texture rows of `main` and replaces the Win32 WSI row with a WSI row for both platforms. The resolution keeps `petafab`'s Shader and Texture rows and writes the topic's WSI row adapted to `petafab`'s requirements: `VK_KHR_surface`, `VK_KHR_get_surface_capabilities2` and `VK_KHR_swapchain`, then the Win32 and Linux additions of the topic. Block 2: `petafab` (`e71b805`) adds the paragraphs on the optional 16-bit capabilities and formatless storage where the topic adds its section `### Linux presentation`. The resolution keeps both, `petafab`'s paragraphs first, with one blank line between them.
+
+```bash
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/docs/vulkan-support.md"
+python3 - "$W/docs/vulkan-support.md" <<'EOF'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+if '<<<<<<< ' not in s:
+    print('no conflict markers: rerere replayed a resolution, check it in step 16')
+    sys.exit(0)
+assert s.count('<<<<<<< HEAD\n') == 2 and s.count('\n=======\n') == 2 and s.count('\n>>>>>>> 7fd2ff9 ') == 2, 'expected exactly two conflict blocks'
+petafab_rows = ('| Shader and layout features | Scalar layout, float16, 16-bit storage access, draw parameters, and independent blending. |\n'
+                '| Texture features | Compression is reported through `DeviceCaps`; exact format and usage support is queried with `supports_texture_format`. |\n')
+petafab_wsi = '| Win32 WSI | `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2`, and `VK_KHR_swapchain`. |\n'
+topic_wsi = ('| WSI | `VK_KHR_surface`, `VK_KHR_swapchain`, and the maintenance extensions listed below. '
+             'Win32 adds `VK_KHR_win32_surface`; Linux adds the app\'s `instance_extensions`. |\n')
+adapted_wsi = ('| WSI | `VK_KHR_surface`, `VK_KHR_get_surface_capabilities2`, and `VK_KHR_swapchain`. '
+               'Win32 adds `VK_KHR_win32_surface`; Linux adds the app\'s `instance_extensions`. |\n')
+linux = ('### Linux presentation\n'
+         '\n'
+         'The app owns the window and supplies three `DeviceDesc` WSI fields. `instance_extensions` names the surface extensions,\n'
+         'such as `VK_KHR_wayland_surface` or `VK_KHR_xcb_surface`. `create_surface` returns the surface, and the device owns\n'
+         'and destroys it. `drawable_extent` returns the window extent. On a surface without a fixed extent, such as Wayland,\n'
+         'each acquire asks it. Both callbacks get `wsi_user`. Null callbacks keep the Win32 path.\n')
+out = []
+pos = 0
+for block in (1, 2):
+    start = s.index('<<<<<<< HEAD\n', pos)
+    mid = s.index('\n=======\n', start) + 1
+    end = s.index('>>>>>>> 7fd2ff9 ', mid)
+    end_line = s.index('\n', end) + 1
+    ours = s[start + len('<<<<<<< HEAD\n'):mid]
+    theirs = s[mid + len('=======\n'):end]
+    out.append(s[pos:start])
+    if block == 1:
+        assert ours == petafab_rows + petafab_wsi, 'block 1: the petafab side is not the one this step was written for'
+        assert theirs.startswith('| Shader and layout features | ') and theirs.endswith(topic_wsi) and len(theirs.splitlines()) == 3, 'block 1: the topic side is not the one this step was written for'
+        out.append(petafab_rows + adapted_wsi)
+    else:
+        assert ours.startswith('`DeviceCaps::storage_input_output16` and `storage_push_constant16` reflect ') and ours.endswith('must check their asset formats before using them.\n'), 'block 2: the petafab side is not the one this step was written for'
+        assert theirs == linux, 'block 2: the topic side is not the one this step was written for'
+        assert s[end_line:].startswith('\n## GPU heaps and application-side allocation\n'), 'block 2: the text after the block is not the one this step was written for'
+        out.append(ours + '\n' + theirs)
+    pos = end_line
+out.append(s[pos:])
+open(path, 'w').write(''.join(out))
+print('resolved')
+EOF
+grep -cE '^(<<<<<<<|=======|>>>>>>>)( |$)' "$W/docs/vulkan-support.md"
+```
+
+Before: `6`. Then `resolved`. After: `0`. On an `AssertionError`, the file is unchanged: run `git -C "$W" rebase --abort`, then stop and report it. When rerere replayed a resolution, the first count is `0`, and step 16 checks it.
+
+- [ ] **Step 16: Check the resolution against the old commit**
+
+This commit is the one replayed commit whose added and removed lines change: the WSI row is adapted. The check compares the change with the expected 4 lines.
+
+```bash
+git -C "$W" add docs/vulkan-support.md
+diff <(git -C "$W" show --format= 7fd2ff9 | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') \
+     <(git -C "$W" diff --cached HEAD | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) ') > "$B/d7fd2ff9.txt"
+cat > "$B/d7fd2ff9.expected" <<'EOF'
+6,7c6,7
+< -| Win32 WSI | `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_swapchain`, and the maintenance extensions listed below. |
+< +| WSI | `VK_KHR_surface`, `VK_KHR_swapchain`, and the maintenance extensions listed below. Win32 adds `VK_KHR_win32_surface`; Linux adds the app's `instance_extensions`. |
+---
+> -| Win32 WSI | `VK_KHR_surface`, `VK_KHR_win32_surface`, `VK_KHR_get_surface_capabilities2`, and `VK_KHR_swapchain`. |
+> +| WSI | `VK_KHR_surface`, `VK_KHR_get_surface_capabilities2`, and `VK_KHR_swapchain`. Win32 adds `VK_KHR_win32_surface`; Linux adds the app's `instance_extensions`. |
+EOF
+cmp -s "$B/d7fd2ff9.expected" "$B/d7fd2ff9.txt" && echo "only the WSI row differs"
+```
+
+Before the `git add`: no `only the WSI row differs`, because `git diff --cached` holds none of this commit's lines yet. After: `only the WSI row differs`. The old commit replaced `main`'s Win32 WSI row, and the new one replaces `petafab`'s. Every other added and removed line, the `### Linux presentation` section included, is the one of `7fd2ff9`. If the line does not print, do not commit: run `git -C "$W" rebase --abort`, then stop and report `$B/d7fd2ff9.txt`.
+
+- [ ] **Step 17: Commit the resolved commit and finish the rebase**
+
+```bash
+cat > "$B/msg11" <<'EOF'
+docs(wsi): describe Linux presentation through the DeviceDesc WSI callbacks (nga-col.27)
+
+README.md and docs/building.md said that Linux supports headless use only.
+linux-wsi presents through app-supplied Wayland or X11 surfaces.
+
+Replayed onto petafab (nga-col.43.4). Resolved docs/vulkan-support.md in
+two places. petafab (2075d4a) rewrites the Shader and layout, Texture
+and Win32 WSI rows of the requirements table. The resolution keeps
+petafab's Shader and Texture rows and adapts the WSI row of this commit
+to petafab's requirements: VK_KHR_get_surface_capabilities2 is named,
+and the maintenance extensions are no longer required. petafab (e71b805)
+adds the paragraphs on the optional 16-bit capabilities and formatless
+storage where this commit adds the section on Linux presentation. The
+resolution keeps both, petafab's paragraphs first.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01Tbg97T7giaovZhLHn9mSwn
+EOF
+git -C "$W" commit -F "$B/msg11"
+GIT_EDITOR=true git -C "$W" rebase --continue
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+```
+
+The message is the original message of `7fd2ff9` with one paragraph added before its trailers. Expected: the commit line `[detached HEAD <sha>] docs(wsi): describe Linux presentation through the DeviceDesc WSI callbacks (nga-col.27)`, then `Rebasing (12/12)` with no conflict, `Successfully rebased and updated refs/heads/linux-wsi.`, no status lines, and `linux-wsi`. A conflict at `(12/12)`: run `git -C "$W" rebase --abort`, then stop and report.
+
+- [ ] **Step 18: Compare the replayed commits with the old ones**
+
+```bash
+git -C "$W" merge-base --is-ancestor petafab linux-wsi; echo "based=$?"
+git -C "$W" rev-list --count petafab..linux-wsi
+git -C "$W" range-diff --creation-factor=100 main..pre-petafab/linux-wsi petafab..linux-wsi > "$B/range-diff.txt"
+grep -E '^ *[0-9]+: +[0-9a-f]+ [=!<>] ' "$B/range-diff.txt" | sed -E 's/^ *[0-9]+: +([0-9a-f]+) ([=!<>]) .*/\1 \2/' | tr '\n' ' '; echo
+pm() { git -C "$W" show --format= "$1" | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+set -- $(git -C "$W" rev-list --reverse main..pre-petafab/linux-wsi)
+for n in $(git -C "$W" rev-list --reverse petafab..linux-wsi); do
+    diff <(pm "$1") <(pm "$n") > /dev/null && echo "same $(git -C "$W" rev-parse --short=7 "$1")" || echo "differs $(git -C "$W" rev-parse --short=7 "$1")"
+    shift
+done | tee "$B/pairs.txt"
+git -C "$W" diff --stat petafab linux-wsi | tail -1
+git -C "$W" diff --stat main pre-petafab/linux-wsi | tail -1
+hd() { git -C "$W" diff "$1" "$2" -- include | grep -E '^[-+]' | grep -vE '^(\+\+\+|---) '; }
+diff <(hd main pre-petafab/linux-wsi) <(hd petafab linux-wsi) && echo "api same"
+git -C "$W" diff petafab linux-wsi | grep -c storage_input_output16
+git -C "$W" diff --name-only petafab linux-wsi -- examples/NoGraphicsAPI_slang.cmake | wc -l
+```
+
+Before (step 1): `based=1`, `12` for `storage_input_output16` and `1` for the cmake file. After:
+
+- `based=0` and `12`.
+- The pair line `89f15d7 ! d98db9d = 9383648 = 645aab5 = 6b67f4f ! 3b09f06 ! 8e6efc5 = c835c44 ! 4d74e49 ! 0641f89 = 7fd2ff9 ! a30e42b = `. A `!` comes from the paragraph added to the messages of the 5 resolved commits and from moved context: `c835c44` applied with no conflict, and its hunk header moved because `petafab`'s `has_name` gained a parameter.
+- The loop prints `same` for 11 commits and `differs 7fd2ff9`, in commit order: `same 89f15d7`, `same d98db9d`, `same 9383648`, `same 645aab5`, `same 6b67f4f`, `same 3b09f06`, `same 8e6efc5`, `same c835c44`, `same 4d74e49`, `same 0641f89`, `differs 7fd2ff9`, `same a30e42b`. `7fd2ff9` differs only by the WSI row that step 16 checked.
+- The two `--stat` lines are equal: ` 7 files changed, 416 insertions(+), 27 deletions(-)`.
+- `api same`: the public header change of the topic, the Linux WSI callback API, is unchanged in name and signature.
+- `0` and `0`: the topic diff holds no `storage_input_output16` and no `examples/NoGraphicsAPI_slang.cmake`.
+
+Any other `differs` line, two different `--stat` lines, a missing `api same`, or a count that is not `0` means that the replay changed the topic: stop and report.
+
+- [ ] **Step 19: Compare the topic with `petafab`'s startup reporting and vsync**
+
+The first script counts, for each topic commit that adds library code, one line that only that commit adds, in `petafab` and in the replayed topic. A count of `0` in `petafab` shows that `petafab`, its startup reporting of `1d734a6` included, does not hold that change, so the commit is not redundant. The second script prints the preprocessor conditions around the present-mode choice of `DeviceDesc::vsync` (`8b810da`), `set_swapchain_vsync`, `recreate_swapchain` and the `create_surface` call of the topic.
+
+```bash
+python3 - /home/hoho/katsepolygon/forks/NoGraphicsAPI > "$B/probe.txt" <<'EOF'
+import subprocess, sys
+repo = sys.argv[1]
+probes = [
+    ('89f15d7', 'include/NoGraphicsAPI/NoGraphicsAPI.hpp', 'VkSurfaceKHR_T* (*create_surface)(VkInstance_T* instance, void* user) = nullptr;'),
+    ('d98db9d', 'src/NoGraphicsAPI.cpp', 'snprintf(message, sizeof(message), "NoGraphicsAPI validation: %s", callback_data->pMessage);'),
+    ('9383648', 'src/NoGraphicsAPI.cpp', '"Presentation outside Windows requires a DeviceDesc::create_surface callback."'),
+    ('3b09f06', 'src/NoGraphicsAPI.cpp', '!has_name({instance_extensions, instance_extension_count}, "VK_KHR_win32_surface")'),
+    ('c835c44', 'src/NoGraphicsAPI.cpp', 'if (!has_name({enabled_instance_extensions, enabled_instance_extension_count}, desc.instance_extensions[index]))'),
+    ('4d74e49', 'src/NoGraphicsAPI.cpp', 'swapchain.variable_extent = capabilities.currentExtent.width == UINT_MAX;'),
+]
+for commit, path, text in probes:
+    counts = [subprocess.run(['git', '-C', repo, 'show', f'{ref}:{path}'], capture_output=True, text=True, check=True).stdout.count(text)
+              for ref in ('petafab', 'linux-wsi')]
+    print(f'{commit} petafab={counts[0]} linux-wsi={counts[1]}')
+EOF
+cat "$B/probe.txt"
+python3 - "$W/src/NoGraphicsAPI.cpp" > "$B/guards.txt" <<'EOF'
+import sys
+lines = open(sys.argv[1]).read().split('\n')
+anchors = ['state->swapchain->present_mode = desc.vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_IMMEDIATE_KHR;',
+           'Error set_swapchain_vsync(Device* device, bool enabled) noexcept',
+           'Error recreate_swapchain(Swapchain& swapchain) noexcept',
+           'state->surface = desc.create_surface(state->instance, desc.wsi_user);']
+seen = {a: 0 for a in anchors}
+stack = []
+for number, line in enumerate(lines, 1):
+    t = line.strip()
+    if t.startswith('#if'):
+        stack.append(t)
+    elif t.startswith('#elif'):
+        stack[-1] = t
+    elif t.startswith('#else'):
+        stack[-1] = 'not(' + stack[-1] + ')'
+    elif t.startswith('#endif'):
+        stack.pop()
+    for a in anchors:
+        if t == a:
+            seen[a] += 1
+            print(f'{a[:48]} | guards: {" && ".join(stack) if stack else "none"}')
+assert all(seen[a] == 1 for a in anchors), f'each anchor must occur once: {seen}'
+EOF
+echo "guards=$?"
+cat "$B/guards.txt"
+```
+
+Expected: 6 lines `<sha> petafab=0 linux-wsi=1`, for `89f15d7`, `d98db9d`, `9383648`, `3b09f06`, `c835c44` and `4d74e49`. The other 6 commits only test or document these. Then `guards=0` and 4 lines that each end `| guards: none`. Before: on `petafab` the second script stops with an `AssertionError` that counts `create_surface` 0 times, because `petafab` has no callback surface. Measured 2026-12-01 on a trial replay at `0e1ef38`.
+
+So no commit is dropped, and the Linux surface path honors `DeviceDesc::vsync`: the present mode is chosen in code that every platform compiles, and the swapchain that `create_surface` feeds is the one that `set_swapchain_vsync` recreates. No bead is filed. A `petafab=` count other than `0`, or a guard other than `none`, means that `petafab` moved since this step was written: stop and report it with `$B/probe.txt` and `$B/guards.txt`. The orchestrator then decides the drop, or files the vsync bead under nga-col that the third acceptance criterion names.
+
+- [ ] **Step 20: Build and run the startup failure tests in a Debug build**
+
+```bash
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+ctest --test-dir "$B/dbg" -N -R '^test_startup_failures' | grep -E 'Total Tests'
+cmake --build "$B/dbg" --target test_startup_failures > "$B/dbg.build" 2>&1; echo build=$?
+grep -E ': warning: ' "$B/dbg.build"
+ctest --test-dir "$B/dbg" -R '^test_startup_failures' --timeout 120 --output-on-failure > "$B/dbg.ctest" 2>&1; echo ctest=$?
+grep -E 'Test +#[0-9]+: test_startup_failures|tests passed' "$B/dbg.ctest"
+grep -E '^FAIL: ' "$B/dbg.ctest" | sed -E 's/ \[.*$//' > "$B/fails.txt"
+printf '%s\n' 'FAIL: available and optional extensions are omitted from the diagnostic' 'FAIL: all missing required extensions are listed' | diff - "$B/fails.txt" && echo "only the 2 inherited checks fail"
+"$B/dbg/tests/test_startup_failures" --present > "$B/present.txt" 2>&1; echo present=$?
+grep -E '^Linux presentation' "$B/present.txt"
+```
+
+Expected: `cfg=ok`, `Total Tests: 3`, `build=0`, and exactly one warning line, `<W>/src/NoGraphicsAPI.cpp:<line>:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]`, on `petafab`'s transfer-queue mask, which the `clang-warnings` topic fixes and this topic does not touch. Then `ctest=8`, and the three lines `test_startup_failures ...***Failed`, `test_startup_failures_present ... Passed` and `test_startup_failures_validation_forwarding ... Passed`, then `67% tests passed, 1 tests failed out of 3`. Then `only the 2 inherited checks fail`: by the Global Constraint "Inherited failure" (bug nga-col.45), these 2 `FAIL:` lines are the inherited ones, and `test_startup_failures` passes for this task. Then `present=0` and one line per surface that presents on this host, each ending `: 0 failures`. Measured 2026-12-01 on a trial replay: `Linux presentation, headless surface: 0 failures`, `Linux presentation, Wayland surface: 0 failures`, `Linux presentation, X11 surface: 0 failures`. Before (step 1): `petafab` registers no `test_startup_failures_present`, and its `ctest -R '^test_startup_failures'` selects 1 test.
+
+Stop and report when the `diff` prints a line: a `FAIL:` line other than the 2 inherited ones is a failure of this task. Stop and report a `***Skipped` line for `_present` or `_validation_forwarding`, or a `present=` other than `0`: a skip exits 77 and is not a pass.
+
+- [ ] **Step 21: Record the task in the bd notes**
+
+```bash
+{
+    echo "Task 4: linux-wsi replayed onto petafab $(git -C "$W" rev-parse --short petafab). New tip: $(git -C "$W" rev-parse linux-wsi). Old tip: pre-petafab/linux-wsi $(git -C "$W" rev-parse --short pre-petafab/linux-wsi)."
+    echo "Conflicts, each resolution named in its commit message: 89f15d7 and 3b09f06 in src/NoGraphicsAPI.cpp, where petafab 2075d4a made surface maintenance optional, so the maintenance requirement that was context on main is left out and the topic's VK_KHR_win32_surface check stays. 6b67f4f in tests/startup_failures_test.cpp: petafab 8a6e30a defines its own test_vkCreateDevice, so the topic's TEST_CREATE(vkCreateDevice) lines are dropped and its test_vkCreateInstance stays; petafab e71b805 optional_capabilities is kept before the topic's present and forwarding cases. 4d74e49 in docs/vulkan-support.md: both kept, petafab fc868bb first. 7fd2ff9 in docs/vulkan-support.md: petafab's Shader and Texture rows, the topic's WSI row adapted to petafab's requirements, and the Linux presentation section after petafab e71b805 paragraphs. The other 7 commits applied with no conflict. README.md and docs/building.md (7fd2ff9) merged with no conflict."
+    echo "Dropped: none. For each code commit, a line that only it adds is absent from petafab (1d734a6 startup reporting included) and present on the replayed topic:"
+    cat "$B/probe.txt"
+    echo "Vsync (8b810da): the Linux surface path honors DeviceDesc::vsync. No preprocessor guard covers the present-mode choice, set_swapchain_vsync, recreate_swapchain or the create_surface call. No bead filed."
+    cat "$B/guards.txt"
+    echo "Metal: the topic touches no Metal file."
+    echo "range-diff --creation-factor=100 main..pre-petafab/linux-wsi petafab..linux-wsi:"
+    cat "$B/range-diff.txt"
+    echo "Added and removed lines per pair (7fd2ff9 differs only by the adapted WSI row):"
+    cat "$B/pairs.txt"
+    echo "Debug build, ctest -R '^test_startup_failures'. The FAIL lines are the 2 inherited checks of nga-col.45:"
+    grep -E 'Test +#[0-9]+: test_startup_failures|tests passed' "$B/dbg.ctest"
+    cat "$B/fails.txt"
+    grep -E '^Linux presentation' "$B/present.txt"
+} > "$B/note.txt"
+( cd /home/hoho/katsepolygon/forks/NoGraphicsAPI && bd note nga-col.43.4 --file "$B/note.txt" ); echo "note=$?"
+```
+
+Expected: `note=0`. `bd show nga-col.43.4` then shows the note with the range-diff, 11 `same` lines, `differs 7fd2ff9` and the 2 inherited `FAIL:` lines. No commit: the rebase wrote the commits.
+
+- [ ] **Step 22: Clean up**
+
+```bash
+tmp-rm "$B"
+test -e "$B" && echo "left: $B" || echo "clean"
+git -C "$W" status --porcelain
+```
+
+Expected: `clean`, and no status lines.
 
 ---
 
