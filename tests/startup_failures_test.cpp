@@ -38,6 +38,8 @@ thread_local bool hide_required_features = false;
 thread_local uint32 advertised_api_version = 0;
 thread_local uint32 descriptor_layout_limit = 0;
 thread_local uint32 device_extension_queries = 0;
+thread_local gpu::Span<const uint32> surface_format_counts{};
+thread_local uint32 surface_format_queries = 0;
 uint32 command_allocations = 0, command_frees = 0;
 VkImageUsageFlags last_view_usage = 0;
 uint32 failures = 0, reports = 0;
@@ -146,6 +148,31 @@ VkResult VKAPI_CALL test_vkEnumeratePhysicalDevices(VkInstance instance, uint32*
         ++*count;
     }
     return result;
+}
+
+// Models a driver whose surface format list changes between queries: each query sees the next count, and the last count repeats.
+VkResult VKAPI_CALL test_vkGetPhysicalDeviceSurfaceFormatsKHR(VkPhysicalDevice physical, VkSurfaceKHR surface, uint32* count, VkSurfaceFormatKHR* values)
+{
+    if (!surface_format_counts.data) return vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, count, values);
+    const uint32 query = surface_format_queries++;
+    const uint32 available = surface_format_counts.data[query < surface_format_counts.size ? query : surface_format_counts.size - 1];
+    if (!values) { *count = available; return VK_SUCCESS; }
+    const uint32 written = *count < available ? *count : available;
+    for (uint32 index = 0; index < written; ++index)
+        values[index] = {.format = index == 0 ? VK_FORMAT_B8G8R8A8_SRGB : VK_FORMAT_R16G16B16A16_SFLOAT,
+            .colorSpace = index < 14 ? VK_COLOR_SPACE_SRGB_NONLINEAR_KHR : VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT};
+    *count = written;
+    return written == available ? VK_SUCCESS : VK_INCOMPLETE;
+}
+
+// A zero extent lets recreate_swapchain finish after the format check without a native swapchain.
+VkResult VKAPI_CALL test_vkGetPhysicalDeviceSurfaceCapabilities2KHR(VkPhysicalDevice physical, const VkPhysicalDeviceSurfaceInfo2KHR* info,
+    VkSurfaceCapabilities2KHR* capabilities)
+{
+    if (!surface_format_counts.data) return vkGetPhysicalDeviceSurfaceCapabilities2KHR(physical, info, capabilities);
+    capabilities->surfaceCapabilities = {.minImageCount = 2, .currentExtent = {.width = 0, .height = 0},
+        .supportedCompositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .supportedUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT};
+    return VK_SUCCESS;
 }
 
 bool inject(const char* operation) noexcept
@@ -292,6 +319,8 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
 #define vkGetPhysicalDeviceFeatures2 test_vkGetPhysicalDeviceFeatures2
 #define vkGetPhysicalDeviceProperties2 test_vkGetPhysicalDeviceProperties2
 #define vkGetDescriptorSetLayoutSupport test_vkGetDescriptorSetLayoutSupport
+#define vkGetPhysicalDeviceSurfaceFormatsKHR test_vkGetPhysicalDeviceSurfaceFormatsKHR
+#define vkGetPhysicalDeviceSurfaceCapabilities2KHR test_vkGetPhysicalDeviceSurfaceCapabilities2KHR
 #define vkCreateDevice test_vkCreateDevice
 #define vkCreateBuffer test_vkCreateBuffer
 #define vkAllocateMemory test_vkAllocateMemory
@@ -644,6 +673,43 @@ void command_failures(gpu::Device* device) noexcept
         if (commands) gpu::end_commands(commands);
         gpu::destroy_command_pool(pool);
         unchanged(before);
+    }
+}
+
+void surface_format_failures(gpu::Device* device) noexcept
+{
+    struct Case
+    {
+        uint32 counts[2];
+        gpu::Format format = gpu::Format::bgra8_srgb;
+        VkColorSpaceKHR color_space = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+        uint32 queries = 1;
+        gpu::Error error;
+        const char* message;
+    };
+    const Case cases[]{
+        {.counts = {14, 28}, .error = gpu::Error::none, .message = "a format list that grows after the first query keeps the swapchain setup"},
+        {.counts = {28, 14}, .error = gpu::Error::none, .message = "a format list that shrinks after the first query keeps the swapchain setup"},
+        {.counts = {65, 65}, .error = gpu::Error::unsupported, .message = "more formats than the wrapper holds reject the surface"},
+        {.counts = {14, 28}, .format = gpu::Format::rgba16_float, .color_space = VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, .queries = 2,
+            .error = gpu::Error::none, .message = "a color space missing from a short first list is found by a second query"},
+        {.counts = {14, 14}, .format = gpu::Format::rgba16_float, .color_space = VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT, .queries = 3,
+            .error = gpu::Error::unsupported, .message = "a color space the surface never lists is unsupported after bounded queries"},
+    };
+    for (const Case& test : cases)
+    {
+        gpu::Swapchain swapchain;
+        swapchain.state = device;
+        swapchain.format = test.format;
+        swapchain.color_space = test.color_space;
+        surface_format_counts = test.counts;
+        surface_format_queries = 0;
+        arm(nullptr);
+        const gpu::Error error = gpu::recreate_swapchain(swapchain);
+        check(error == test.error && reports == 0, test.message);
+        check(surface_format_queries == test.queries, "the surface format query count matches the case");
+        check(error != gpu::Error::none || swapchain.recreate_required, "a zero surface extent defers the swapchain");
+        surface_format_counts = {};
     }
 }
 
@@ -1163,6 +1229,7 @@ int main(int argc, char** argv)
     command_failures(device);
     utility_failures(device);
     pipeline_failures(device);
+    surface_format_failures(device);
     arm("vkCreateBuffer");
     gpu::set_error_callback(nullptr);
     const gpu::GpuHeap silent = gpu::create_gpu_heap(device, 1024);
