@@ -160,7 +160,10 @@ it here.
    `linux-wsi` conflicts with `device-lost` and takes the resolution of the
    merge in `presentation-device-lost`. The merge of
    `presentation-device-lost` conflicts in the lines that its own commits
-   change and takes the side of the topic. `main()` of
+   change. Its result equals `git merge-tree --merge-base=<the topic's merge
+   of device-lost into linux-wsi> HEAD presentation-device-lost`. Do not take
+   the topic side with `--theirs`: that drops a line that another topic on
+   `integration` changed in the same block. `main()` of
    `tests/startup_failures_test.cpp` from ffe55ac is a joint that no single
    topic holds (nga-col.33). After each merge,
    `git rerere status` must print nothing. Check the replayed file against the
