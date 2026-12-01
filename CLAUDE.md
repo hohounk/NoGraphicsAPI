@@ -1,0 +1,209 @@
+# NoGraphicsAPI fork of hohounk
+
+This checkout is the one shared home for every change to NoGraphicsAPI that a
+project of the owner needs.
+
+The upstream coding rules apply to every change here:
+
+@AGENTS.md
+
+## Branches
+
+`main` is a fast-forward mirror of `upstream/main`. Every other branch except
+`pr/16-device-diagnostics` is a patch queue on `main`. An upstream sync
+replays that queue onto the new `main` and rebuilds `integration` from the
+result. Between syncs, a topic gains new commits only.
+
+| Branch | Role | On an upstream sync |
+|---|---|---|
+| `main` | Mirror of `upstream/main` | Fast-forward only. No fork commits. |
+| `linux-wsi` | Linux WSI callbacks, validation forwarding | Replay its code commits onto `main`. |
+| `device-lost` | Lost-device reports from submit and the waits | Replay its commits onto `main`. |
+| `presentation-device-lost` | Tests that need both `linux-wsi` and `device-lost` | Recreate by merging those two replayed topics, then replay its own commits. |
+| `pr/16-device-diagnostics` | Upstream PR #16, frozen at `a48f70e` | Does not move. Not a queue entry. Moves only when the owner takes a newer PR head. |
+| `pr/16-fixes` | The PR #16 carry and the local fixes to it | Replay the PR's code commits and the local fixes onto `main`. The frozen branch is not an ancestor of the result. |
+| `presentation-pr/16` | Tests that need both `linux-wsi` and `pr/16-fixes` | Recreate by merging those two replayed topics, then replay its own commits. |
+| `clang-warnings` | Fixes for clang warnings on upstream lines under the gate flags (nga-col.2, nga-col.3) | Replay its commits onto `main`. Drop a commit that upstream has fixed in the meantime. |
+| `debug-utils` | Object names and command labels through `VK_EXT_debug_utils`, in every build (nga-col.6, nga-col.8) | Replay its commits onto `main`. |
+| `surface-formats` | One query of the surface formats, so a short driver list does not fail the swapchain setup (nga-col.5) | Replay its commits onto `main`. |
+| `calibrated-timestamps` | `calibrate_timestamps`: paired GPU ticks and CPU nanoseconds through `VK_KHR_calibrated_timestamps` and Metal `sampleTimestamps` (nga-col.7) | Replay its commits onto `main`. |
+| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only (nga-col.16) | Replay its commits onto `main`. |
+| `presentation-imgui` | The SDL3 ImGui example, which needs both `linux-wsi` and `imgui-backend` (nga-col.16) | Recreate by merging those two replayed topics, then replay its own commits. |
+| `plans` | Orphan branch with the specs and plans of the fork topics, in the worktree `.worktrees/plans` (nga-col.23) | Does not move. Not a queue entry. Never merges into a topic or `integration`. |
+| `integration` | **Every consumer pins a commit SHA of this branch** | Rebuild from the new `main` by `--no-ff` merges of the queue, plus `CLAUDE.md` commits. The previous tip is tagged before the branch moves. |
+
+## Rules
+
+- Consumers pin a commit SHA of `integration` through CMake FetchContent,
+  with no patch step. Never pin a branch name or a topic.
+- Make every NoGraphicsAPI change in this checkout. Never edit a FetchContent
+  copy such as `.deps/` of a consumer.
+- This checkout stays on `integration`.
+- A fix goes on its topic branch, in a worktree under `.worktrees/`. Give a
+  new worktree its compile database, see "clangd" below. Then the
+  topic merges into `integration` with `--no-ff`, in this checkout. A conflict
+  in that merge is resolved on the topic and the merge is repeated: the next
+  upstream sync drops `integration` and replays the topics, so a resolution
+  that exists only on `integration` is lost. Commit only `CLAUDE.md` on
+  `integration` directly. Check: this command prints nothing.
+
+  ```bash
+  git log --first-parent --no-merges main..integration -- . ':!CLAUDE.md'
+  ```
+
+  If it prints a commit, do not push. See "When a check fails".
+
+- When a replay conflicts, keep upstream's API and edit the patch to match.
+  Do not put back an API, a field, or a signature that the new `main` removed.
+  Before the rebuilt `integration` is committed, `git diff main integration`
+  is the whole fork and must not contain such an API.
+- The unversioned hook `.git/hooks/pre-commit` rejects a commit with staged
+  conflict markers. It covers every worktree. Do not bypass it with
+  `--no-verify`. If the hook is missing, restore it from the notes of bead
+  torus-fqx.5.11 in torus-engine.
+- A new topic starts from `main`, gets its own branch, and joins the queue.
+  A topic that fixes code that only another topic holds starts from that
+  topic, as `pr/16-fixes` does.
+- Write a spec or plan for a topic on the branch `plans`, in
+  `.worktrees/plans`, not in the untracked `prompts/`. Commit each change,
+  each task-specifier rewrite too, so that the plan keeps its history.
+- Before you read code for a plan, create the worktree of the topic from
+  its base branch. Read every anchor of the plan in that worktree: a
+  function, a field, a test target. This checkout is on `integration`,
+  which also holds the code of every other topic, so an anchor that you read
+  here can be absent from the topic (nga-col.15).
+- A consumer that needs a change starts an agent-deck session here:
+  `agent-deck launch ~/katsepolygon/forks/NoGraphicsAPI -t "<title>" -c claude --message "<the change>"`.
+  The consumer then moves its pin to the new `integration` SHA.
+- A local build against this checkout uses
+  `-DFETCHCONTENT_SOURCE_DIR_NOGRAPHICSAPI=<this checkout>`. Remove the
+  override before a consumer records a pin.
+- Never open a pull request or an issue on `sebbbi/NoGraphicsAPI`, and never
+  push to `upstream`. The upstream push URL is `DISABLED` in this clone.
+- A `git push` to `origin` needs the owner's yes. After an upstream sync the
+  push is a force-with-lease of the rewritten branches. Push the
+  `pins/integration-<sha>` tag first, in the same update, so pins that
+  already exist stay fetchable.
+
+## Gate
+
+Run after each merge into `integration` and at every sync, from the root of
+this checkout:
+
+```bash
+B=$(mktemp -d /tmp/nga-gate.XXXX)
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B "$B/suite" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > "$B/suite.cfg" 2>&1 \
+  && cmake --build "$B/suite" > "$B/suite.build" 2>&1 \
+  && timeout -k 5 540 ctest --test-dir "$B/suite" --timeout 120 > "$B/suite.ctest" 2>&1; echo "suite=$?"
+cmake -S . -B "$B/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 \
+  && cmake --build "$B/rel" --target test_startup_failures test_debug_utils > "$B/rel.build" 2>&1 \
+  && timeout -k 5 300 ctest --test-dir "$B/rel" -R '^test_(startup_failures|debug_utils)' --timeout 120 > "$B/rel.ctest" 2>&1; echo "release=$?"
+cmake -S . -B "$B/ex" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > "$B/ex.cfg" 2>&1
+cmake --build "$B/ex" -- -k 0 > "$B/ex.build" 2>&1; grep '^FAILED:' "$B/ex.build"
+grep -E 'tests passed|Failed|\*\*\*' "$B/suite.ctest" "$B/rel.ctest"
+tmp-rm "$B"
+```
+
+The gate passes when `suite=0`, `release=0`, and the only `FAILED:` line
+names `example_window_win32.cpp.o`. The examples use a Win32 window on every
+platform except Apple, so on Linux only that file fails, and every other
+example source still compiles. Any other `FAILED:` line fails the gate. On
+Linux a missing `FAILED:` line also fails the gate: it means that the
+examples step did not build at all.
+
+The suite and the examples configure fetch imgui from GitHub. For an offline Gate, add
+`-DFETCHCONTENT_SOURCE_DIR_IMGUI=<a v1.93.0-docking checkout>` to `F`. The examples build
+needs SDL3 with its CMake config package for `example_imgui`.
+
+The Release run exists because `assert_vk` is a no-op under `NDEBUG`, and the
+first build has no `CMAKE_BUILD_TYPE`. `test_debug_utils` runs there too,
+because `VK_EXT_debug_utils` must stay on in builds with `NDEBUG`.
+
+The upstream test `test_command_context` fails sometimes ("Timestamp readback
+failed in batch 3"), also without the fork commits. If it is the only
+failure, run the gate one more time. Record the flake in the notes of the bd
+bead that drove the merge, or tell the owner when no bead exists. Do not fix
+it here.
+
+## When a check fails
+
+- A failed gate blocks the push. A second `test_command_context` failure in
+  a row counts as a failed gate. Fix the cause on its topic branch and merge
+  the topic again. Before a push, the owner may instead undo the rebuild.
+  The tag `pins/integration-<sha>` is the previous tip.
+- A commit that the branch check prints belongs on a topic branch. Before a
+  push, ask the owner to move it there. A sync drops it from `integration`
+  unless the topic also has it. The tag keeps a pushed copy reachable.
+- Never push past a failed check without the owner's yes.
+
+## Upstream sync
+
+1. `git fetch upstream`, then fast-forward `main` to `upstream/main`.
+2. Tag the current `integration` tip as `pins/integration-<sha>` before the
+   branch moves. The tag is what keeps already-published pins fetchable.
+3. Replay the queue onto the new `main`, in this order: `device-lost`,
+   `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `imgui-backend`, then recreate
+   `presentation-device-lost`, `presentation-pr/16` and `presentation-imgui`. Replay code commits. Drop a commit whose tree change
+   cancels out, such as a `CLAUDE.md` edit on a topic that does not carry
+   that file. Resolve conflicts by the adaptation rule above. Record each
+   resolution and its reason in the commit or merge message.
+4. Replace `integration` with the new `main`. Merge the queue branches with
+   `--no-ff` in the same order. Run the gate.
+   This clone has `rerere.enabled`, and `gc.rerereResolved` is 3650 days. git
+   replays a recorded resolution of a joint that no single topic holds, such
+   as the end of `present_case` from 65cf2ad (nga-col.33). After each merge,
+   `git rerere status` must print nothing. Check the replayed file against the
+   merge message of the previous joint before the commit. The `rr-cache` is
+   local to this clone and has no backup. When it is lost, the merge message
+   holds the resolution.
+5. Consumers move their pin to the new `integration` SHA.
+
+## clangd
+
+clangd reads `compile_commands.json` from the nearest ancestor directory of
+the open file. A worktree under `.worktrees/` without its own falls through
+to the one of the main checkout, whose entries name the files of the main
+checkout. Then clangd resolves every include against the wrong tree. Give
+the main checkout and every worktree its own. Run this from the root of
+that checkout. Upstream's `.gitignore` already ignores `/build*/` and
+`/compile_commands.json`.
+
+```bash
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > /tmp/nga-clangd.cfg 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+```
+
+The configure step is enough. No build is needed. Run it again when a
+change to a `CMakeLists.txt` adds or removes a source file. Check: this
+command prints nothing. `clangd --check` also reports failed refactoring
+tweaks as errors, and the pattern keeps only the diagnostics.
+
+```bash
+clangd --check=src/NoGraphicsAPI.cpp 2>&1 | grep -E '^E\[[^]]*\] \['
+```
+
+## Issue tracking
+
+This project uses **bd** (beads). The database is `nga` on the shared Dolt
+server (`bd dolt show`). `git config --local beads.role maintainer` is set in
+this clone. Without that role, bd sends new beads to `~/.beads-planning`.
+
+Issues live in that database. `.beads/` is local to this clone
+(`.git/info/exclude`), so it never reaches a pull request. `.beads/issues.jsonl`
+is a passive export, not the source of truth.
+
+`bd dolt show` lists remotes. The list is empty: this repo has no beads sync,
+and `bd dolt push` fails. Do not point `sync.remote` at `origin`. That remote
+is the public fork.
+
+## Bead epics
+File every new bead except a top-level epic under one of these (`bd create --parent`), or under one of their sub-epics (`bd children <epic>`).
+If nothing fits, use the triage epic, `bd config get custom.filing.triage-epic`. A child inherits the `theme:` label on create.
+
+| id | theme | label |
+|----|-------|-------|
+| nga-col | Triage — unclassified, needs placing | theme:triage |
+
+The rules are in `~/.claude/CLAUDE.md` under `## Filing Beads`. An orphan lands in triage through the `on_create` hook, and the daily `beads-hygiene` sweep reports what the hook missed.
