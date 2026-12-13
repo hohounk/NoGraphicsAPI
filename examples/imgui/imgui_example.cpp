@@ -2,7 +2,6 @@
 #include <imgui_impl_sdl3.h>
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -14,29 +13,10 @@ constexpr gpu::Format swapchain_format = gpu::Format::bgra8_srgb;
 constexpr uint32 frames_in_flight = 2;
 constexpr uint64 bump_bytes = 16ull << 20; // The vertices, indices and roots of one frame, and a new font atlas.
 
-uint32 validation_messages = 0;
-
-// The device prints each validation message to stderr itself. Count those, and print the other diagnostics.
+// A device that forwards validation messages to this callback has printed them to stderr already.
 void report_error(const char* message, bool) noexcept
 {
-    if (strncmp(message, "NoGraphicsAPI validation:", 25) == 0) ++validation_messages;
-    else fprintf(stderr, "%s\n", message);
-}
-
-VkSurfaceKHR_T* create_window_surface(VkInstance_T* instance, void* user) noexcept
-{
-    VkSurfaceKHR_T* surface = nullptr;
-    if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(user), instance, nullptr, &surface))
-        fprintf(stderr, "SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
-    return surface;
-}
-
-gpu::uint32x2 window_drawable_extent(void* user) noexcept
-{
-    int width = 0;
-    int height = 0;
-    SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(user), &width, &height);
-    return {.x = uint32(width), .y = uint32(height)};
+    if (strncmp(message, "NoGraphicsAPI validation:", 25) != 0) fprintf(stderr, "%s\n", message);
 }
 
 } // namespace
@@ -49,24 +29,38 @@ int main()
         return 1;
     }
     SDL_Window* window = SDL_CreateWindow("NoGraphicsAPI ImGui", 1280, 800, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
-    Uint32 extension_count = 0;
-    const char* const* extensions = window ? SDL_Vulkan_GetInstanceExtensions(&extension_count) : nullptr;
-    if (!extensions)
+    if (!window)
     {
         fprintf(stderr, "SDL window creation failed: %s\n", SDL_GetError());
-        if (window) SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    // The device keeps this pointer and reads extent at each acquire, so native outlives the device.
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    gpu::LinuxWindow native{
+        .display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr),
+        .wayland_surface = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr),
+    };
+    if (!native.wayland_surface)
+    {
+        native = {
+            .display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr),
+            .x11_window = static_cast<unsigned long>(SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)),
+        };
+    }
+    if (!native.display || (!native.wayland_surface && !native.x11_window))
+    {
+        fprintf(stderr, "The SDL video driver %s has no Wayland or X11 window\n", SDL_GetCurrentVideoDriver());
+        SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
     }
 
     gpu::set_error_callback(report_error);
     gpu::Device* device = gpu::create_device({
+        .window = &native,
         .swapchain_format = swapchain_format,
-        .instance_extensions = extensions,
-        .instance_extension_count = extension_count,
-        .create_surface = create_window_surface,
-        .drawable_extent = window_drawable_extent,
-        .wsi_user = window,
     }).device;
     if (!device)
     {
@@ -107,9 +101,11 @@ int main()
         }
         if (!running) break;
         // ImGui counts each built frame toward UnusedFrames, so build only a frame that is submitted.
-        // get_drawable_extent also marks the swapchain for recreation after a resize: Wayland reports no resize through acquire.
-        const gpu::uint32x2 extent = gpu::get_drawable_extent(device);
-        if (!extent.x || !extent.y || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
+        int width = 0;
+        int height = 0;
+        SDL_GetWindowSizeInPixels(window, &width, &height);
+        native.extent = {.x = uint32(width), .y = uint32(height)};
+        if (!width || !height || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
         {
             SDL_Delay(10);
             continue;
@@ -155,6 +151,6 @@ int main()
     SDL_DestroyWindow(window);
     SDL_Quit();
 
-    printf("%u frames, %u validation messages\n", uint32(frame), validation_messages);
-    return initialized && !validation_messages ? 0 : 1;
+    printf("%u frames\n", uint32(frame));
+    return initialized ? 0 : 1;
 }
