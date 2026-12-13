@@ -1,3 +1,12 @@
+---
+spec-review:
+  reviewers: [comprehension, zoom-out, code-reality]
+  missing: []
+  kept: 20
+  rejected: 0
+  deferred: []
+---
+
 # Sync upstream petafab and adopt its Linux WSI
 
 ## Intent
@@ -12,7 +21,8 @@ Bring the three new `upstream/petafab` commits into the fork queue and
 The reason is the same as for epic nga-col.43. torus-engine and the other
 local projects get the development line of upstream. A second reason is that
 the fork must stay small. Each fork-only API in code that upstream edits
-costs a conflict at each sync.
+costs a conflict at each sync, and each joint topic costs a hand-resolved
+merge at each sync.
 
 Upstream now owns Linux presentation. The fork retires its own WSI callbacks
 and uses `LinuxWindow` with no change. The fork keeps only what upstream does
@@ -32,20 +42,28 @@ not give.
 - **The error callback.** The public `gpu::set_error_callback(ErrorCallback)`,
   where `ErrorCallback` is `void (*)(const char* message, bool fatal) noexcept`.
   It exists upstream.
-- **Nested KWin.** `kwin_wayland --virtual` in a private D-Bus session. It
-  is a Wayland compositor with no screen, so a test can open a real Wayland
-  window without a window on the desktop of the user.
+- **The test window.** `open_example_window(nullptr, width, height)` of
+  upstream's `NoGraphicsAPI_linux_window`. A null title gives a Wayland
+  `wl_surface` with no role, or an X11 window that is not mapped. So the test
+  window never shows on the desktop. When neither `WAYLAND_DISPLAY` nor
+  `DISPLAY` works, it returns null, and upstream's `test_presentation` exits
+  77 (skip).
+- **The surface code of upstream.** The parts of `create_device` that choose
+  the surface extension and create the `VkSurfaceKHR` from a `LinuxWindow`,
+  and the `LinuxWindow` struct itself.
 
 ## Goals
 
 - `petafab` is fast-forwarded to `upstream/petafab` (`ee7545d` or later). Each
   queue topic is on it, and `integration` is rebuilt from it. The gate passes.
 - The public Linux presentation API of the fork is the API of upstream, with
-  no change to `LinuxWindow` and no change to the surface code of upstream.
+  no change to the surface code of upstream.
 - The fork keeps validation forwarding and the `validation` flag.
-- The fork fixes nga-col.50 in the code of upstream.
-- The presentation tests of the fork run on real Wayland windows in a nested
-  KWin. They need no display of the user and open no window on the desktop.
+- The fork fixes nga-col.50 in the swapchain code of upstream.
+- The window tests of the fork use the test window on the display of the
+  session. They open no visible window. On this machine they must not skip.
+- The joint topics `presentation-device-lost` and `presentation-pr/16`
+  leave the queue. Their parents own their window tests.
 - A torus-engine bead records the migration of torus-engine from the callbacks to `LinuxWindow`.
 
 ## Non-goals
@@ -56,11 +74,14 @@ not give.
   before `integration` moves, so the old SHA stays fetchable.
 - No new features beyond the ones that this document names.
 - No change to the Win32 path or the Metal path.
+- No gate run without a display. A gate over SSH with no display fails, and
+  must run again from a graphical session.
 
 ## Anti-goals
 
 - A second Linux surface creation path next to the path of upstream.
 - A fork-only field, branch or test hook in the surface code of upstream.
+- A fork test that repeats a check that upstream's `test_presentation` makes.
 - An `integration` whose public header still has the callbacks. Check:
   `git diff petafab integration -- include/` holds none of `create_surface`,
   `drawable_extent)(`, `wsi_user`, `instance_extensions =` or
@@ -81,16 +102,21 @@ The owner chose each item below on 2026-12-13.
 2. **The test surface.** The current tests make a `VK_EXT_headless_surface`
    through the callback. `LinuxWindow` accepts only a real Wayland or X11
    window.
-   - Chosen: real Wayland windows from `NoGraphicsAPI_linux_window`, in a
-     nested KWin that the gate starts. The owner first chose a headless
-     `LinuxWindow`, then changed to this after the spec review. The headless
-     field was the only fork API left in the new surface code of upstream. A
-     headless surface also may not offer `IMMEDIATE`, which upstream asks for
-     when `vsync` is off.
-   - Rejected: a fork-only `bool headless` in `LinuxWindow`, for the reasons
-     above.
-   - Rejected: real windows on the desktop of the user. Windows show during
-     each gate run, and a session with no display skips the coverage.
+   - Chosen: the test window on the display of the session, and the gate
+     fails when a window test skips. Measured on 2026-12-13 on this machine
+     (RTX 3090, KDE Wayland): upstream's `test_presentation` passed 3 of 3
+     runs on Wayland and 1 run on X11 (`WAYLAND_DISPLAY` unset), with no
+     visible window. With no display it exited 77.
+   - Rejected: a fork-only `bool headless` in `LinuxWindow`. It was the only
+     fork API left in the new surface code of upstream. A headless surface
+     also may not offer `IMMEDIATE`, which upstream asks for when `vsync` is
+     off. The owner chose it first, then dropped it after the spec review.
+   - Rejected: a nested `kwin_wayland --virtual`, as torus-engine
+     `tools/test/nested-kwin.py` does. The owner chose it for a while, on the
+     false premise that the test windows would show on the desktop. Its only
+     remaining gain is a gate with no display, which is a non-goal. Its cost
+     is a script of about 260 lines to keep in the fork and a `kwin_wayland`
+     dependency.
    - Rejected: a test-only surface hook that the public header does not show.
 3. **How `linux-wsi` crosses over.**
    - Chosen: a fresh `linux-wsi` topic on the new `petafab`.
@@ -98,14 +124,27 @@ The owner chose each item below on 2026-12-13.
      into deletions, and the history shows a design that no longer exists.
    - Rejected: two passes. That runs the rejected "keep both" design for one
      cycle and has two passes with conflicts.
+4. **The joint topics.**
+   - Chosen: fold `presentation-device-lost` into `device-lost` and
+     `presentation-pr/16` into `pr/16-fixes`. Each parent gets its own window
+     test executable that links `NoGraphicsAPI_linux_window`, which is
+     already on `petafab`.
+   - Rejected: keep the joint topics. They existed only because their tests
+     needed the callbacks of `linux-wsi` for a surface. Kept, they cost two
+     hand-resolved joints at each sync.
 
 ## Design
 
 ### Archive
 
-Before any branch moves, the old `linux-wsi` tip `bfdbad3` gets the tag
-`archive/linux-wsi-callbacks`. The tag keeps the callback design and its tests
-readable for the torus-engine migration.
+Before any branch moves, these tips get tags:
+
+- `archive/linux-wsi-callbacks` on `linux-wsi` (`bfdbad3`).
+- `archive/presentation-device-lost` and `archive/presentation-pr-16` on the
+  two joint topics.
+
+The tags keep the old design and its tests readable, also for the
+torus-engine migration.
 
 ### New topic `validation-forwarding`
 
@@ -135,49 +174,42 @@ The topic ports the content of `1fb885a` and `bbe7ed7`:
 - Tests: the `validation = false` and forwarding cases of
   `startup_failures_test.cpp` (from `3078512` and `bbe7ed7`). They do not need
   a window.
+- Docs: one line in `docs/vulkan-support.md` names the flag and the
+  forwarding.
 
 ### New topic `linux-wsi`
 
-The topic starts from the new `petafab`. It has these commits, in this order:
+The topic starts from the new `petafab`. It holds what the fork adds to the
+Linux presentation of upstream. It has two commits:
 
-1. **The nested KWin wrapper.** Copy torus-engine
-   `tools/test/nested-kwin.py` to `tools/nested-kwin.py`. Remove the parts
-   that only torus-engine needs, for example `TORUS_*` variables. Rename
-   them. The wrapper starts `dbus-run-session -- kwin_wayland --virtual`. It
-   runs the command with `WAYLAND_DISPLAY` of the nested socket and with no
-   `DISPLAY`, so `NoGraphicsAPI_linux_window` cannot fall back to the X
-   server of the desktop. It stops KWin after the command. When
-   `kwin_wayland` is missing, it runs the command with no display, so each
-   window test exits 77 (skip). A copy is chosen over a reference into
-   torus-engine because the fork must build and gate alone.
-2. **Fix nga-col.50 on the code of upstream.** In
+1. **Fix nga-col.50 in the swapchain code of upstream.** In
    `swapchain_surface_configuration_changed`, take the `UINT_MAX` test from
    `capabilities.currentExtent` again. On Linux, `drawable_extent()` returns
    `window->extent` when `currentExtent` is `UINT_MAX`, so its result can
    never be `UINT_MAX`. The size clauses keep `drawable_extent()`. After the
    fix, a `VK_SUBOPTIMAL_KHR` recreates a swapchain on a surface with no fixed
-   extent. No driver gives `VK_SUBOPTIMAL_KHR` on demand, and the anti-goals
+   extent. This function is not part of the surface code of upstream (see
+   Terms). No driver gives `VK_SUBOPTIMAL_KHR` on demand, and the anti-goals
    forbid a test hook. So no automated test covers this fix. The commit
    message records the gap, and the detector is review. Close nga-col.50 with
    a note that names this gap.
-3. **Presentation tests on a real window.** Port the presentation cases of
-   `startup_failures_test.cpp` (`3078512`, `100f706`, `bfdbad3`) to a
-   `LinuxWindow` from `NoGraphicsAPI_linux_window`. Move them into a new
-   test executable that links that library, as upstream's `test_presentation`
-   does, with `SKIP_RETURN_CODE 77`. Keep the cases that do not need a window
-   in `test_startup_failures`. The zero-extent case of nga-col.28 writes
-   `extent = {0, 0}` into the `LinuxWindow` and expects these results:
+2. **The zero-extent test of nga-col.28.** A new test executable links
+   `NoGraphicsAPI_linux_window`, with `SKIP_RETURN_CODE 77`, as upstream's
+   `test_presentation` does. It opens the test window and writes
+   `extent = {0, 0}` into the `LinuxWindow`. It expects these results:
    - `acquire` returns an empty `SwapchainFrame` and does not crash.
    - After a nonzero `extent`, the next `acquire` recreates the swapchain at
      that size.
 
-   The test changes `extent` itself. It does not need the compositor to
-   resize the window. Drop the cases that test the callbacks (`1a9bff5`,
-   `4cf4f08`, `ec88fe9`), the Wayland and XCB windows of the old test, and
-   its headless surface.
-4. **Docs.** Remove every mention of the callbacks from `README.md` and
-   `docs/`. Add one line to `docs/building.md`: the presentation tests need
-   `kwin_wayland` and run through `tools/nested-kwin.py`.
+   Upstream's `test_presentation` does not check a zero extent. On X11 the
+   surface has a fixed extent, so the case runs on Wayland only, and it
+   exits 77 on X11.
+
+The other presentation cases of the old topic (`3078512`, `100f706`) are not
+ported. Upstream's `test_presentation` makes the same checks on the same kind
+of window: the acquired extent equals the window extent, and
+`get_drawable_extent` follows a resize. The old `extent_calls` and
+`surface_calls` checks have no meaning without the callbacks.
 
 The old commits and what happens to each:
 
@@ -189,8 +221,9 @@ The old commits and what happens to each:
 | `1762221` Win32 surface extension name as a string | Retired. It changed the missing-extension check for `callback_surface`, and that code no longer exists. |
 | `ec88fe9` nga-col.11, instance extension names once | Retired. No application extension list is left. |
 | `171c7a2` nga-col.22, Wayland resize in acquire | Retired. Upstream compares `window->extent` in `acquire`. |
-| `3078512`, `100f706`, `bfdbad3` tests | Ported (commit 3 above, and `validation-forwarding`) |
-| `717763f` nga-col.27 docs | Retired. Upstream's README and docs describe Linux presentation. |
+| `3078512`, `100f706` presentation tests | Validation cases moved to `validation-forwarding`. Presentation cases retired: upstream covers them. |
+| `bfdbad3` nga-col.28 zero-extent test | Ported (commit 2 above) |
+| `717763f` nga-col.27 docs | Retired. Upstream's README and docs describe Linux presentation, and the callbacks never reach the new base. |
 
 Bead nga-col.51 (the application extension names in the startup diagnostic)
 is closed as obsolete, because no application extension list is left.
@@ -198,7 +231,9 @@ is closed as obsolete, because no application extension list is left.
 ### The other topics
 
 The replay rules of `CLAUDE.md` "Upstream sync" stay. In the replay order,
-`validation-forwarding, linux-wsi` replaces `linux-wsi`. Notes for this sync:
+`validation-forwarding, linux-wsi` replaces `linux-wsi`, and the joint topics
+`presentation-device-lost` and `presentation-pr/16` leave. Notes for this
+sync:
 
 - **`upstream-test-fixes`.** `ee7545d` adds `set(CMAKE_LINK_DEPENDS_USE_LINKER
   FALSE)` to `tests/shader_install_test.py`, and it changes
@@ -207,76 +242,87 @@ The replay rules of `CLAUDE.md` "Upstream sync" stay. In the replay order,
   run the test that the commit fixed (`test_shader_install` and
   `test_startup_failures`). Drop the commit when that test passes without it.
   A topic that becomes empty leaves the queue.
-- **`presentation-device-lost`** and **`presentation-pr/16`** are joint
-  topics. They are made again by a merge of their two replayed topics, and
-  then their own commits are replayed. Their test cases move to the window
-  test executable of commit 3 and use a `LinuxWindow`, not `create_surface`.
-  The old resolution of the `linux-wsi` × `device-lost` joint was about the
-  callbacks. Do not take it from rerere. Resolve the new joint by hand and
-  record it in the merge message, as step 4 of "Upstream sync" says.
-- **`presentation-imgui`.** The SDL3 ImGui example keeps SDL3 for its window
-  and its ImGui input. Its CMake still finds SDL3 itself, as it does today.
-  The example fills one `LinuxWindow` from the SDL3 window properties
-  `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`,
+- **`device-lost`** gets the present-fence cases of
+  `presentation-device-lost` (`4097c8a`, `ad10ced`, `ce23312`). They go into
+  a window test executable of the topic that links
+  `NoGraphicsAPI_linux_window` and uses the test window. They no longer use
+  `create_surface` or a headless surface. Their checks stay the same.
+- **`pr/16-fixes`** gets the cases of `presentation-pr/16` (`18a1a40`,
+  `12ce343`) in the same way.
+- **`presentation-imgui`** stays a joint topic, made by a merge of
+  `imgui-backend` and `validation-forwarding`, not of `linux-wsi`. The
+  example counts the messages that start with `NoGraphicsAPI validation:`
+  through the error callback, so it needs the forwarding. The SDL3 ImGui
+  example keeps SDL3 for its window and its ImGui input. Its CMake still
+  finds SDL3 itself, as it does today. The example fills one `LinuxWindow`
+  from the SDL3 window properties `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`,
   `SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER`,
   `SDL_PROP_WINDOW_X11_DISPLAY_POINTER` and
   `SDL_PROP_WINDOW_X11_WINDOW_NUMBER`. The device keeps the pointer from
   `DeviceDesc.window` and reads `extent` from it at each `acquire`. So the
   `LinuxWindow` must outlive the device and must not be a copy. The example
-  writes `extent` from `SDL_GetWindowSizeInPixels` before each acquire. It
-  is the reference code for the torus-engine migration. It must not use
+  writes `extent` from `SDL_GetWindowSizeInPixels` before each acquire. It is
+  the reference code for the torus-engine migration. It must not use
   upstream's native example window, because that window has no input layer
-  for ImGui.
-- **`imgui-backend`**, `device-lost`, `pr/16-fixes`, `clang-warnings`,
-  `debug-utils`, `surface-formats`, `calibrated-timestamps` and
-  `feature/nga-col.57-fragment-barycentric` replay with the normal rules.
-  `pr/16-fixes` and `surface-formats` touch swapchain code that `f45c288`
-  changed, so expect conflicts there. `debug-utils` and
-  `validation-forwarding` touch the same messenger block.
+  for ImGui. The plan also updates assumption A3 of
+  `2026-10-28-imgui-backend.md`, which names `linux-wsi` as the source of the
+  forwarding.
+- **`imgui-backend`**, `clang-warnings`, `debug-utils`, `surface-formats`,
+  `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric`
+  replay with the normal rules. `pr/16-fixes` and `surface-formats` touch
+  swapchain code that `f45c288` changed, so expect conflicts there.
+  `debug-utils` and `validation-forwarding` touch the same messenger block.
+  With the joint topics gone, the `linux-wsi` × `device-lost` rerere joint is
+  gone too. Any new conflict between two topics is resolved by hand and
+  recorded in the merge message, as step 4 of "Upstream sync" says.
 
 ### Gate change
 
-- The suite `ctest` of the gate runs as `tools/nested-kwin.py -- ctest ...`.
+- The gate runs from a session with `WAYLAND_DISPLAY` or `DISPLAY` set.
+- A skip of `test_presentation` or of a fork window test fails the gate. The
+  gate greps the ctest log for the names of these tests with `Skipped`.
+- The Release run also builds and runs the fork window tests, because
+  `assert_vk` is a no-op under `NDEBUG`. Its `-R` regex names them next to
+  `test_startup_failures` and `test_debug_utils`.
 - The examples of upstream now build on Linux with `example_window_linux.cpp`
   and not with `example_window_win32.cpp`. So the rule "the only `FAILED:`
   line names `example_window_win32.cpp.o`" becomes "no `FAILED:` line, and
   the examples step builds at least one example target". The configure needs
   Xlib, or wayland-client with wayland-scanner and wayland-protocols
   (`cmake/NoGraphicsAPILinuxWindow.cmake`).
-- The gate also requires that the window tests ran and did not skip. A skip
-  of `test_presentation` or of the fork window tests fails the gate on this
-  machine, because `kwin_wayland` is installed here.
 
 ### `CLAUDE.md` changes
 
 These changes go in the commit on `integration` that names the new queue:
 
 - New queue rows: `validation-forwarding` ("validation flag and forwarding
-  to the error callback") and `linux-wsi` ("nga-col.50 fix, presentation
-  tests on `LinuxWindow` in a nested KWin").
+  to the error callback") and `linux-wsi` ("nga-col.50 fix and the
+  zero-extent test on `LinuxWindow`").
+- Remove the rows of `presentation-device-lost` and `presentation-pr/16`.
+  The row of `presentation-imgui` names `imgui-backend` and
+  `validation-forwarding`.
 - The replay order changes as "The other topics" says.
 - Remove the `upstream-test-fixes` row if that topic is empty.
 - The "Gate" section changes as "Gate change" says.
-- The rerere text about the `linux-wsi` × `device-lost` joint names the new
-  resolution merge.
+- Remove the rerere text about the `linux-wsi` × `device-lost` joint and the
+  `presentation-device-lost` merge.
 
 ## Error handling
 
 No new runtime errors. Each `LinuxWindow` precondition stays the assert of
-upstream. `tools/nested-kwin.py` exits 2 with a line that starts with
-`nested-kwin:` when KWin does not start, and the gate then fails.
+upstream.
 
 ## Testing
 
 - The gate with the changes above.
 - `test_startup_failures` covers `validation = false` and forwarding.
-- The fork window test executable covers presentation, the zero extent of
-  nga-col.28, and the cases of `presentation-device-lost` and
-  `presentation-pr/16`.
+- The window test of `linux-wsi` covers the zero extent of nga-col.28.
+- The window tests of `device-lost` and `pr/16-fixes` cover the cases of the
+  old joint topics.
 - Upstream's new tests `test_presentation`, `test_root_storage16` and
   `test_root_storage16_descriptor_buffer` pass.
 - The anti-goal check on the header.
-- A manual check on KDE Wayland, not in the nested KWin:
+- A manual check on KDE Wayland:
   1. Run the SDL3 ImGui example.
   2. Resize the window by hand and with `SDL_SetWindowSize(900, 600)`.
   3. Confirm that the swapchain size follows the window size and that the
@@ -291,15 +337,15 @@ upstream. `tools/nested-kwin.py` exits 2 with a line that starts with
   `create_surface` error text), `tests/Gpu/DeviceWindowTests.cpp`,
   `tests/Gpu/OverlayWindowTests.cpp` and `tests/Gpu/TerrainPassWindowTests.cpp`.
   After that, move the pin to the new `integration` SHA.
-- nga-col.50 and a headless `LinuxWindow` as a test aid can be offered
-  upstream. Per `CLAUDE.md`, the owner does that, not an agent.
+- nga-col.50 can be offered upstream. Per `CLAUDE.md`, the owner does that,
+  not an agent.
 
 ## Open beads that overlap
 
 `bd search` in the NoGraphicsAPI bd for `wsi`, `upstream` and
 `LinuxWindow` found these beads:
 
-- nga-col.50 (open): fixed by commit 2 of the new `linux-wsi`.
+- nga-col.50 (open): fixed by commit 1 of the new `linux-wsi`.
 - nga-col.51 (open): obsolete, to close.
 
 No open bead covers the `petafab` sync or `LinuxWindow`.
@@ -307,5 +353,4 @@ No open bead covers the `petafab` sync or `LinuxWindow`.
 ## Left to the builder
 
 - The exact text of the commits and of the merge messages.
-- The name of the fork window test executable.
-- Which parts of `nested-kwin.py` torus-engine alone needs.
+- The names of the window test executables.
