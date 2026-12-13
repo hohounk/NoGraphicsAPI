@@ -1,7 +1,7 @@
 # NoGraphicsAPI
 
 NoGraphicsAPI is a C++20 graphics library for **Metal 4** devices and **Vulkan 1.4** devices with
-**`VK_EXT_mesh_shader`** and either **`VK_EXT_descriptor_heap`** or **`VK_EXT_descriptor_buffer`**.
+**`VK_EXT_mesh_shader`**, **`VK_KHR_fragment_shader_barycentric`** and either **`VK_EXT_descriptor_heap`** or **`VK_EXT_descriptor_buffer`**.
 It implements the ideas in Sebastian Aaltonen's [*No Graphics API*](https://www.sebastianaaltonen.com/blog/no-graphics-api)
 with GPU pointers, descriptor heaps, and shared Slang shaders.
 
