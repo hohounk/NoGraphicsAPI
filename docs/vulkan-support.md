@@ -29,6 +29,7 @@ conventional feature checked by device creation.
 | [`VK_KHR_unified_image_layouts`][unified-layouts] (optional) | Optimizes ordinary `GENERAL` image use; the public model is unchanged without it. |
 | [`VK_KHR_calibrated_timestamps`][calibrated-timestamps] (optional) | `calibrate_timestamps` pairs a GPU timestamp tick with the host clock. |
 | [`VK_EXT_mesh_shader`][mesh-shader] | Required task and mesh shader support for direct and indirect workgroup draws. |
+| [`VK_KHR_fragment_shader_barycentric`][fragment-barycentric] and `geometryShader` | Fragment shaders read `SV_Barycentrics` and `SV_PrimitiveID`. SPIR-V declares the `Geometry` capability for `SV_PrimitiveID`, so the device enables `geometryShader` without a geometry stage. |
 | Buffer device address | Gives GPU heaps 64-bit shader addresses for their lifetime and enables typed pointer fields in shared structures. |
 | Vulkan 1.3 `synchronization2` and `dynamicRendering` | Resource-free barriers and rendering without render-pass or framebuffer objects. |
 | Core Vulkan dynamic state | Command-set viewport, scissor, and exposed depth/stencil state. |
@@ -374,5 +375,6 @@ of direct matches, Vulkan adaptations, and intentionally unsupported areas.
 [unified-layouts]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_unified_image_layouts.html
 [calibrated-timestamps]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_calibrated_timestamps.html
 [mesh-shader]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_mesh_shader.html
+[fragment-barycentric]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_fragment_shader_barycentric.html
 [swapchain-maintenance]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_swapchain_maintenance1.html
 [spirv-heap]: https://github.khronos.org/SPIRV-Registry/extensions/EXT/SPV_EXT_descriptor_heap.html
