@@ -510,6 +510,7 @@ struct DeviceDesc
     uint32 desired_compute_queue_count = 0;
     uint32 desired_copy_queue_count = 0;
     uint32 timestamp_query_count = 256; // Per command buffer; zero disables timestamps.
+    bool validation = true; // Enables the validation layer when installed. Builds with NDEBUG have no validation.
 };
 
 struct DeviceInit
