@@ -38,6 +38,11 @@ thread_local bool hide_optional_features = false;
 thread_local VkBool32 enabled_input_output16 = VK_FALSE;
 thread_local VkBool32 enabled_push_constant16 = VK_FALSE;
 thread_local bool hide_required_features = false;
+thread_local bool hide_barycentric = false;
+thread_local bool hide_geometry_shader = false;
+thread_local VkBool32 enabled_barycentric = VK_FALSE;
+thread_local VkBool32 enabled_geometry_shader = VK_FALSE;
+thread_local bool enabled_barycentric_extension = false;
 thread_local uint32 advertised_api_version = 0;
 thread_local uint32 descriptor_layout_limit = 0;
 thread_local uint32 device_extension_queries = 0;
@@ -101,6 +106,7 @@ void VKAPI_CALL test_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physical, VkP
         features->features.textureCompressionBC = VK_FALSE;
         features->features.textureCompressionASTC_LDR = VK_FALSE;
     }
+    if (hide_geometry_shader) features->features.geometryShader = VK_FALSE;
     for (VkBaseOutStructure* next = static_cast<VkBaseOutStructure*>(features->pNext); next; next = next->pNext)
     {
         if (hide_optional_features && next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
@@ -115,6 +121,8 @@ void VKAPI_CALL test_vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physical, VkP
             vulkan12->shaderFloat16 = VK_FALSE;
             vulkan12->bufferDeviceAddress = VK_FALSE;
         }
+        if (hide_barycentric && next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR)
+            reinterpret_cast<VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR*>(next)->fragmentShaderBarycentric = VK_FALSE;
     }
 }
 
@@ -301,6 +309,11 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
 {
     enabled_input_output16 = VK_FALSE;
     enabled_push_constant16 = VK_FALSE;
+    enabled_barycentric = VK_FALSE;
+    enabled_geometry_shader = VK_FALSE;
+    enabled_barycentric_extension = false;
+    for (uint32 index = 0; index < info->enabledExtensionCount; ++index)
+        enabled_barycentric_extension |= !strcmp(info->ppEnabledExtensionNames[index], VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
     for (const VkBaseInStructure* next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext)
     {
         if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
@@ -310,6 +323,10 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
             enabled_push_constant16 = features.storagePushConstant16;
             if (hide_optional_features && (enabled_input_output16 || enabled_push_constant16)) return VK_ERROR_FEATURE_NOT_PRESENT;
         }
+        if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+            enabled_geometry_shader = reinterpret_cast<const VkPhysicalDeviceFeatures2*>(next)->features.geometryShader;
+        if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_BARYCENTRIC_FEATURES_KHR)
+            enabled_barycentric = reinterpret_cast<const VkPhysicalDeviceFragmentShaderBarycentricFeaturesKHR*>(next)->fragmentShaderBarycentric;
         if (hide_optional_features && next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
         {
             const VkPhysicalDeviceFeatures& features = reinterpret_cast<const VkPhysicalDeviceFeatures2*>(next)->features;
@@ -436,6 +453,16 @@ void extension_failures(gpu::Device* device) noexcept
         && !strstr(diagnostic, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME), "all missing required extensions are listed");
     unchanged(before);
 
+    const char* missing_barycentric[]{VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME, VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME,
+                                      VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME, VK_EXT_MESH_SHADER_EXTENSION_NAME};
+    advertised_device_extensions = missing_barycentric;
+    arm(nullptr);
+    init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::unsupported && reports == 1, "a missing barycentric extension rejects the device");
+    check(strstr(diagnostic, VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME) && !strstr(diagnostic, VK_EXT_MESH_SHADER_EXTENSION_NAME),
+        "only the missing barycentric extension is listed");
+    unchanged(before);
+
     advertised_device_extensions = missing_heap;
     reject_first_device_only = true;
     device_extension_queries = 0;
@@ -513,6 +540,22 @@ void capability_failures() noexcept
     check(!strstr(diagnostic, "storagePushConstant16") && !strstr(diagnostic, "memory, shader, or presentation"),
         "the feature diagnostic omits unused features and the ambiguous catch-all");
     hide_required_features = false;
+    unchanged(before);
+
+    hide_barycentric = true;
+    arm(nullptr);
+    init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::unsupported && reports == 1, "missing fragmentShaderBarycentric rejects the device");
+    check(strstr(diagnostic, "fragmentShaderBarycentric") && !strstr(diagnostic, "geometryShader"), "the diagnostic names fragmentShaderBarycentric");
+    hide_barycentric = false;
+    unchanged(before);
+
+    hide_geometry_shader = true;
+    arm(nullptr);
+    init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::unsupported && reports == 1, "missing geometryShader rejects the device");
+    check(strstr(diagnostic, "geometryShader") && !strstr(diagnostic, "fragmentShaderBarycentric"), "the diagnostic names geometryShader");
+    hide_geometry_shader = false;
     unchanged(before);
 
     advertised_api_version = VK_MAKE_API_VERSION(0, 1, 3, 280);
@@ -1302,6 +1345,8 @@ int main(int argc, char** argv)
     check(init.device && init.error == gpu::Error::none, "device creation succeeds after instance failure");
     if (!init.device) return 1;
     gpu::Device* device = init.device;
+    check(enabled_barycentric == VK_TRUE && enabled_geometry_shader == VK_TRUE && enabled_barycentric_extension,
+        "the device enables fragmentShaderBarycentric, its extension, and geometryShader");
     extension_failures(device);
     capability_failures();
     optional_capabilities(device);

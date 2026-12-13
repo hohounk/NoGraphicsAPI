@@ -127,6 +127,7 @@ Vulkan 1.4 alone is insufficient. Required extensions include:
 
 - [`VK_EXT_descriptor_heap`][descriptor-heap] with `VK_KHR_shader_untyped_pointers`, or `VK_EXT_descriptor_buffer` — application-owned descriptor storage.
 - [`VK_EXT_mesh_shader`][mesh-shader] — task and mesh shaders.
+- [`VK_KHR_fragment_shader_barycentric`][fragment-barycentric] — `SV_Barycentrics` in fragment shaders.
 
 [`VK_KHR_device_address_commands`][address-commands] is optional: without it, command addresses resolve to backing buffers and offsets.
 [`VK_KHR_unified_image_layouts`][unified-layouts] is optional and makes the backend's common image layout efficient.
@@ -258,6 +259,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled assets and depende
 
 [descriptor-heap]: https://www.khronos.org/blog/vulkan-introduces-roadmap-2026-and-new-descriptor-heap-extension
 [mesh-shader]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_mesh_shader.html
+[fragment-barycentric]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_fragment_shader_barycentric.html
 [address-commands]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_device_address_commands.html
 [unified-layouts]: https://www.khronos.org/blog/so-long-image-layouts-simplifying-vulkan-synchronisation
 [rdna2-rebar]: https://vulkan.gpuinfo.org/displayreport.php?id=42800
