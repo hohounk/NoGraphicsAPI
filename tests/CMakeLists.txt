@@ -78,6 +78,16 @@ NoGraphicsAPI_disable_exceptions(test_device_info_format)
 target_link_libraries(test_device_info_format PRIVATE NoGraphicsAPI::NoGraphicsAPI)
 add_test(NAME test_device_info_format COMMAND test_device_info_format ${CMAKE_CURRENT_BINARY_DIR}/device_info_format.txt)
 
+if(TARGET NoGraphicsAPI_linux_window)
+    # The driver reports only VK_EXT_swapchain_maintenance_1: the test hides the KHR name.
+    add_executable(test_swapchain_maintenance_ext swapchain_maintenance_ext_linux_test.cpp)
+    NoGraphicsAPI_disable_exceptions(test_swapchain_maintenance_ext)
+    target_link_libraries(test_swapchain_maintenance_ext PRIVATE NoGraphicsAPI_linux_window Vulkan::Vulkan)
+    add_test(NAME test_swapchain_maintenance_ext COMMAND test_swapchain_maintenance_ext)
+    set_tests_properties(test_swapchain_maintenance_ext PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+        FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+endif()
+
 set(barrier_batch_code ${CMAKE_CURRENT_BINARY_DIR}/shaders/barrier_batch.comp.${NOGRAPHICSAPI_SHADER_EXTENSION})
 NoGraphicsAPI_compile_slang(${barrier_batch_code} ${CMAKE_CURRENT_SOURCE_DIR}/barrier_batch.slang computeMain compute DESCRIPTOR_BUFFER_FALLBACK
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/barrier_batch_shared.h)
