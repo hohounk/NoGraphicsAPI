@@ -1,0 +1,759 @@
+---
+plan-review:
+  reviewers: [code-reality, conformance]
+  missing: []
+  kept: 2
+  rejected: 0
+  deferred: []
+---
+
+# Petafab WSI Sync Implementation Plan
+
+> **For agentic workers:** Execution is tracked in bd (beads), not by checkbox state: convert this plan's tasks to a bd epic with child tasks (`bd create --parent`, `bd dep add` for ordering), then work it via `bd ready` / `bd update <id> --claim` / `bd close`. Every task goes through Execution Handoff step 6. A stale task gets a fresh `task-specifier` first. Every dispatched task then gets a fresh `implementer` (Agent tool). The checkbox (`- [ ]`) syntax below is for human readability.
+
+**Goal:** Move the fork queue and `integration` onto `upstream/petafab` `ee7545d`, which adds native Linux presentation through `LinuxWindow`. The fork retires its own WSI callbacks and its three joint topics. torus-engine and the other consumers then get the development line of upstream, and the fork stays small: no fork API in the new surface code of upstream, and no hand-resolved joint at each later sync.
+
+**Rejected alternatives:**
+- Keep the WSI callbacks beside `LinuxWindow`: two surface creation paths, and a conflict in hot upstream code at each sync.
+- Rebuild the callbacks on the plumbing of upstream: the most redesign, and the layer still conflicts.
+- A fork-only `bool headless` in `LinuxWindow` for the tests: the only fork API in the new surface code of upstream. A headless surface also may not offer `IMMEDIATE`.
+- A nested `kwin_wayland --virtual` for the window tests: its premise was false, because upstream's test window is an unmapped surface. A gate with no display is a non-goal.
+- A test-only surface hook: a backdoor that the public header does not show.
+- Replay the 12 old `linux-wsi` commits: most become empty or turn into deletions.
+- Sync in two passes: one cycle of the rejected "keep both" design.
+- Keep the joint topics: they existed only because their tests needed the callbacks for a surface.
+
+**Architecture:** `petafab` fast-forwards to `upstream/petafab`. Each queue branch gets a `pre-wsi-sync/<topic>` tag first. Two topics are new on `petafab`: `validation-forwarding` and a fresh `linux-wsi`. Every other topic is rebased onto `petafab` in its worktree. The tests of the joint topics move into window test executables of their parent topics, which link upstream's `NoGraphicsAPI_linux_window`. `integration` is rebuilt with `--no-ff` merges and `CLAUDE.md` commits, and the new gate runs on it.
+
+**Tech Stack:** git (rebase, merge, rerere, range-diff), CMake, Ninja, clang with libc++, CTest, Slang and SPIRV-Tools, Wayland and Xlib, SDL3, Python 3.
+
+**Spec:** `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans/2026-12-13-petafab-wsi-sync-design.md` (branch `plans`, commit `3bfd552`).
+
+**Detail horizon:** Tasks 1 and 2 carry full depth. Tasks 3 to 10 are tapered to their frozen contracts and get specified at dispatch. A replay conflict depends on the code at dispatch time, so a step written now would be stale.
+
+No `Suite:` is declared. The repository has no test runner. Each task builds and runs the tests it names in a scratch build directory, and Task 10 runs the gate of `CLAUDE.md`. Self-Review item 7 (rehearsal) is skipped for that reason. Self-Review item 8 (lane trailers) is skipped: the main checkout holds no `projects.toml`.
+
+**Repository notes (this fork, overrides the skill defaults):**
+- This plan and its spec live on the orphan branch `plans`, in `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans`. Execution Handoff step 2 commits them there with plain `git commit`, not with `main-checkout-commit`, because `main` takes no fork commits. `Spec-base` of a task is the tip of the branch whose tree the task reads: `upstream/petafab` (`ee7545df613e9337c67088e2d2c7f3dd6c4f198e`) for Tasks 1 and 2.
+- No epic branch is cut, and Execution Handoff step 5 (`bead-start`) does not run. Each task works in the worktree that it names. The topic worktrees exist already under `.worktrees/`. The main checkout stays on `integration`.
+- Execution Handoff steps 8 and 9 (`/simplify`, `review-branch`) do not run as written. Every task goes through its task review (step 7), the replays and the new window tests of Tasks 3, 4, 5 and 7 included. Task 10 runs `review-branch --base petafab` over the rebuilt `integration` once, so that it reads the whole fork diff (`CLAUDE.md`: `git diff petafab integration` is the whole fork), as the epic review. Step 10 does not merge into `main` or `master`. The section "Finish" at the end of this plan replaces it.
+- A rebase stops at each conflict. Continue it with `GIT_EDITOR=true git rebase --continue`, so that no editor opens. An interactive rebase (`-i`) is not available here.
+
+## Global Constraints
+
+- The adaptation rule of `CLAUDE.md`: when a replay conflicts, keep `petafab`'s API and edit the patch to match. Never put back an API, a field, a file or a signature that `petafab` removed.
+- The callbacks retire: `DeviceDesc::create_surface`, `drawable_extent`, `wsi_user`, `instance_extensions` and `instance_extension_count` never reach the new `petafab`. A replayed commit that uses them is adapted to `LinuxWindow` of upstream or dropped, with the reason.
+- No change to the surface code of upstream: `LinuxWindow`, and the parts of `create_device` that choose the surface extension and create the `VkSurfaceKHR`. No fork field, branch or test hook there.
+- A window test uses upstream's test window, `open_example_window(nullptr, width, height)` of `NoGraphicsAPI_linux_window`, with `SKIP_RETURN_CODE 77`, as upstream's `test_presentation` does. Its CMake registration sits inside `if(TARGET NoGraphicsAPI_linux_window)`. It does not repeat a check that `test_presentation` makes.
+- Drop a topic commit that `petafab` already covers. A dropped commit has no commit of its own: record each drop with its reason in the bd task notes. Task 10 copies every drop into the message of the `integration` merge of that topic, or, for a topic that left the queue, into the message of its `CLAUDE.md` commit.
+- Commit messages during a replay. A commit that replays with no conflict keeps its original message. At a commit where the rebase stops on a conflict, resolve it, `git add` the files, and run `git commit -F <file>` with the original message plus one paragraph that names each resolved file and the reason. Then run `GIT_EDITOR=true git rebase --continue`. A replayed commit keeps its original subject.
+- New commits (a new topic commit, a fold commit, a merge commit, a `CLAUDE.md` commit) end the subject with the bd id of their task in parentheses, written below as `(<task bead>)`. Replace that token with the id that Execution Handoff step 4 gave the task.
+- A rerere resolution is checked, not trusted. The `rr-cache` holds resolutions of joints between the old topics, some about the callbacks. After each merge or rebase step that rerere resolved, compare each such file with `git diff petafab -- <file>` before the commit. A resolution that brings back a retired callback is wrong: run `git rerere forget <file>` and resolve by hand.
+- Fix the replay, add no feature beyond the spec. A gap that a task finds becomes a bead under nga-col.
+- No fork commit on `petafab` or `main`. Both are fast-forward mirrors.
+- No resolution that exists only on `integration` (nga-col.33). A conflict in a merge into `integration` is resolved on a topic, and the merge is repeated.
+- No `git push`. The section "Finish" asks the owner.
+- No `git stash`, no `git reset --hard` (denied on this host), no `rm -rf` (use `tmp-rm`). A worktree that must move a branch uses `git switch -C` or `git rebase`.
+- `.git/hooks/pre-commit` rejects staged conflict markers. Never pass `--no-verify`.
+- Build flags of every scratch build: `-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi"`. A scratch build directory comes from `mktemp -d /tmp/nga-wsi-sync.XXXX` and is removed with `tmp-rm` at the end of the task.
+- A build with `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON` adds `-DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src`. When that directory is missing, first run `git clone -q --depth 1 --branch v1.93.0-docking https://github.com/ocornut/imgui.git /tmp/imgui-ref/src` and check that `git -C /tmp/imgui-ref/src rev-parse HEAD` prints `b916186e66aa3c02b72c6ca17455516512ed8049`.
+- Window tests run from a session with `WAYLAND_DISPLAY` set. A window test that exits 77 on this machine is a failure of the task, not a pass.
+- The upstream test `test_command_context` is a known flake ("Timestamp readback failed in batch 3"). One failure of it alone is not a finding. Record it in the bd task notes.
+- AGENTS.md rules apply to every line of C++ that a task writes: no C++ standard library headers, our own integer types, no `auto` for locals, designated initializers, no lambdas, 160-column lines, `Span`/`ByteSpan`/`GpuRange` by value.
+- Commit messages: conventional commits. End with the attribution lines that the session carries.
+
+---
+
+### Task 1: Base branch, safety tags and the end of `upstream-test-fixes`
+
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
+
+**Deliverable:** `petafab` equals `upstream/petafab`, every queue branch has a `pre-wsi-sync/<topic>` tag, `integration` has its `pins/integration-<sha>` tag, and a measurement on the new `petafab` shows that `upstream-test-fixes` has no commit left to carry.
+
+**Acceptance criteria:**
+- `git rev-parse petafab` equals `git rev-parse upstream/petafab`, and that sha starts with `ee7545d` or is a descendant of it.
+- 13 tags `pre-wsi-sync/<topic>` exist, each equal to the tip of its branch before this task. A `/` in a branch name is `-` in the tag.
+- The tag `pins/integration-<short sha>` points at the `integration` tip.
+- On the new `petafab`, `test_startup_failures` and `test_shader_install` pass in a Debug build with the gate flags, and both fixes of `upstream-test-fixes` are present in the tree of `petafab`. The bd task notes record that the topic leaves the queue, with the two drop reasons.
+
+**Files:**
+- none. The task creates refs and measures.
+
+**Interfaces:**
+- Consumes: the remote-tracking branch `upstream/petafab` (source: existing). The queue branches of `CLAUDE.md` (source: existing).
+- Produces: `petafab` at `upstream/petafab`. Tag `pins/integration-<sha>`. Tags `pre-wsi-sync/upstream-test-fixes`, `pre-wsi-sync/device-lost`, `pre-wsi-sync/linux-wsi`, `pre-wsi-sync/pr-16-fixes`, `pre-wsi-sync/clang-warnings`, `pre-wsi-sync/debug-utils`, `pre-wsi-sync/surface-formats`, `pre-wsi-sync/calibrated-timestamps`, `pre-wsi-sync/feature-nga-col.57-fragment-barycentric`, `pre-wsi-sync/imgui-backend`, `pre-wsi-sync/presentation-device-lost`, `pre-wsi-sync/presentation-pr-16`, `pre-wsi-sync/presentation-imgui`. The decision "`upstream-test-fixes` leaves the queue", recorded in the bd task notes.
+
+**Assumptions:**
+- A1: every queue branch has `petafab` `0e1ef38` as an ancestor, and `petafab` fast-forwards to `upstream/petafab` (source: `git merge-base --is-ancestor`, 2026-12-13).
+- A2: the tree of `upstream/petafab` holds `values[index] = {.specVersion = 1};` in `tests/startup_failures_test.cpp` and `set(CMAKE_LINK_DEPENDS_USE_LINKER FALSE)` in `tests/shader_install_test.py`, and both tests passed on it with the gate flags (source: measurement of 2026-12-13 in a scratch build).
+- A3: the main checkout is on `integration` and clean (source: `git worktree list`, 2026-12-13).
+
+- [ ] **Step 1: Check the main checkout and the worktrees for uncommitted work**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git status --porcelain
+for w in $(git worktree list --porcelain | sed -n 's/^worktree //p'); do s=$(git -C "$w" status --porcelain); test -n "$s" && echo "DIRTY: $w"; done; echo done
+```
+
+Expected: no status lines and no `DIRTY:` line, then `done`. When the output names a worktree, stop and ask the owner. Do not commit or discard another session's work.
+
+- [ ] **Step 2: Fetch upstream and check that no ref of this task exists yet**
+
+```bash
+git fetch upstream
+git merge-base --is-ancestor petafab upstream/petafab; echo "ff=$?"
+git tag -l 'pre-wsi-sync/*' | wc -l
+git rev-parse --short upstream/petafab
+```
+
+Expected: `ff=0`, `0`, and a sha that is `ee7545d` or newer. If `ff=1`, upstream rewrote `petafab`: stop and ask the owner (`CLAUDE.md`, "Upstream sync" step 1). If the count is not 0, an earlier run left tags: stop and report. If the sha is newer than `ee7545d`, report the new commits with `git log --oneline ee7545d..upstream/petafab` in the bd task notes before you go on.
+
+- [ ] **Step 3: Tag the `integration` tip and every queue branch**
+
+```bash
+T="pins/integration-$(git rev-parse --short=7 integration)"
+git rev-parse --verify -q "refs/tags/$T" || git tag "$T" integration
+test "$(git rev-parse "$T^{commit}")" = "$(git rev-parse integration)" && echo "pin ok: $T"
+for b in upstream-test-fixes device-lost linux-wsi pr/16-fixes clang-warnings debug-utils surface-formats calibrated-timestamps \
+         feature/nga-col.57-fragment-barycentric imgui-backend presentation-device-lost presentation-pr/16 presentation-imgui; do
+    t="pre-wsi-sync/$(printf '%s' "$b" | tr / -)"
+    git tag "$t" "$b" || echo "FAIL: tag $t"
+    test "$(git rev-parse "$t^{commit}")" = "$(git rev-parse "refs/heads/$b")" || echo "FAIL: $t differs from $b"
+done
+git tag -l 'pre-wsi-sync/*' | wc -l
+```
+
+Before: `0`. After: `pin ok: pins/integration-<sha>`, no `FAIL:` line, and `13`.
+
+- [ ] **Step 4: Fast-forward `petafab`**
+
+```bash
+git branch -f petafab upstream/petafab
+git rev-parse petafab upstream/petafab
+git rev-parse --abbrev-ref petafab@{upstream}
+```
+
+Before: `git rev-parse --short petafab` prints `0e1ef38`. After: two equal shas, and `origin/petafab`. The branch tracks the fork remote, and `branch -f` keeps that setting (measured 2026-12-13). `petafab` is checked out in no worktree, so `branch -f` is the fast-forward. Step 2 proved that it is one.
+
+- [ ] **Step 5: Check that `petafab` holds both fixes of `upstream-test-fixes`**
+
+```bash
+git show petafab:tests/startup_failures_test.cpp | grep -c 'values\[index\] = {.specVersion = 1};'
+git show petafab:tests/shader_install_test.py | grep -c 'CMAKE_LINK_DEPENDS_USE_LINKER'
+git show 8807a01 --format= | grep -c '^+.*specVersion = 1'
+git show cf3b931 --format= | grep -c '^+.*CMAKE_LINK_DEPENDS_USE_LINKER'
+```
+
+Expected: `1`, `1`, `1`, `1`. The first two lines read the new base, and the last two prove that the topic commits add the same lines. On the old base, `git show 0e1ef38:tests/startup_failures_test.cpp | grep -c 'specVersion = 1'` prints `0`.
+
+- [ ] **Step 6: Run the two tests on the bare new `petafab`**
+
+```bash
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX)
+git worktree add -q --detach "$B/src" petafab
+cmake -S "$B/src" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" > "$B/dbg.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_(startup_failures|shader_install)$' --no-tests=error --timeout 300 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `cfg=ok`, `build=0`, two `Passed` lines, and `100% tests passed, 0 tests failed out of 2`. On the old base the same `test_startup_failures` run failed 2 checks (bead nga-col.45). A failure here means that A2 does not hold: stop and report, and keep `upstream-test-fixes` in the queue.
+
+- [ ] **Step 7: Clean up and record**
+
+```bash
+git worktree remove --force "$B/src"
+tmp-rm "$B"
+git for-each-ref --format='%(refname:short) %(objectname:short)' refs/tags/pre-wsi-sync
+```
+
+Append to the bd task notes: the sha of `petafab`, the `pins/integration-*` tag, the tag list above, the outputs of steps 5 and 6, and these two drop reasons:
+- `8807a01` (nga-col.45): `petafab` `ee7545d` sets `specVersion = 1` on the stub extensions itself.
+- `cf3b931` (nga-col.46): `petafab` `ee7545d` sets `CMAKE_LINK_DEPENDS_USE_LINKER FALSE` in the install fixture itself.
+
+`upstream-test-fixes` leaves the queue. Its branch and worktree stay until the section "Finish" removes them. No commit: this task creates refs only.
+
+---
+
+### Task 2: New topic `validation-forwarding`
+
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
+
+**Deliverable:** A branch `validation-forwarding` on `petafab` in the worktree `.worktrees/validation-forwarding`, with `DeviceDesc::validation`, the forwarding of validation messages to the error callback, two tests, and one line of docs.
+
+**Acceptance criteria:**
+- `DeviceDesc` has `bool validation = true;` with the comment `// Enables the validation layer when installed. Builds with NDEBUG have no validation.`
+- In a Debug build, `create_device({.validation = false})` creates a device with 0 enabled instance layers and a null `debug_messenger`.
+- In a Debug build, a warning that reaches `debug_callback` calls the error callback once, with `fatal = false` and the text `NoGraphicsAPI validation: <message>`. A message below warning severity does not call it. The stderr print of upstream stays.
+- `test_startup_failures` and `test_startup_failures_validation_forwarding` pass in a Debug build. The second exits 77 in a Release build.
+- `docs/vulkan-support.md` names `DeviceDesc::validation` and the forwarding in the paragraph that says "Debug builds enable `VK_EXT_debug_utils`".
+- `git rev-list --count petafab..validation-forwarding` prints 2.
+
+**Files:**
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (`struct DeviceDesc`)
+- Modify: `src/NoGraphicsAPI.cpp` (`debug_callback`, the `debug_utils_available` and `validation_available` lines of `create_device`)
+- Modify: `docs/vulkan-support.md`
+- Test: `tests/startup_failures_test.cpp`
+- Test: `tests/CMakeLists.txt`
+
+**Interfaces:**
+- Consumes: `gpu::set_error_callback(ErrorCallback)` and `ErrorCallback = void (*)(const char* message, bool fatal) noexcept` (source: existing). `gpu::Device::debug_messenger` and `gpu::load_instance_proc<T>(VkInstance, const char*)` of `src/NoGraphicsAPI.cpp`, reached because the test includes that file (source: existing). Branch `petafab` (source: Task 1 Produces).
+- Produces: branch `validation-forwarding` on `petafab`. `bool DeviceDesc::validation = true`. Validation messages of warning or error severity reach the error callback as `"NoGraphicsAPI validation: <message>"` with `fatal = false`. The CTest test `test_startup_failures_validation_forwarding`, which runs `test_startup_failures --validation-forwarding`.
+
+**Assumptions:**
+- A1: on `petafab`, `debug_callback` prints to stderr only, and `create_device` reads `const bool debug_utils_available = has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);` and `const bool validation_available = has_name({layers, layer_count}, "VK_LAYER_KHRONOS_validation");` inside `#if !defined(NDEBUG)` (source: `git show upstream/petafab:src/NoGraphicsAPI.cpp`, 2026-12-13).
+- A2: `tests/startup_failures_test.cpp` of `petafab` declares `vkCreateInstance` with `TEST_CREATE(vkCreateInstance, ...)`, has `char diagnostic[2048]{};`, and has `int main()` with no arguments (source: same, 2026-12-13).
+- A3: the content of old `linux-wsi` commits `1fb885a` and `bbe7ed7` is the behavior to port (source: spec, section "New topic `validation-forwarding`").
+- A4: the Khronos validation layer is installed on this host (`/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json`, 2026-12-13).
+
+- [ ] **Step 1: Create the topic worktree**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git rev-parse --verify -q refs/heads/validation-forwarding; echo "exists=$?"
+git worktree add -q -b validation-forwarding .worktrees/validation-forwarding petafab
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/validation-forwarding
+git -C "$W" rev-parse HEAD petafab
+```
+
+Expected: `exists=1` before, then two equal shas. Give the worktree its compile database as `CLAUDE.md` section "clangd" says.
+
+- [ ] **Step 2: Record the instance layers in the test hook**
+
+In `$W/tests/startup_failures_test.cpp`, replace these two lines:
+
+```cpp
+TEST_CREATE(vkCreateInstance, (const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* instance),
+    (info, allocator, instance), instances)
+```
+
+with:
+
+```cpp
+VkResult VKAPI_CALL test_vkCreateInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* instance)
+{
+    instance_layers = info->enabledLayerCount;
+    if (inject("vkCreateInstance")) return failure_result;
+    const VkResult result = vkCreateInstance(info, allocator, instance);
+    if (result == VK_SUCCESS) ++live.instances;
+    return result;
+}
+```
+
+In the same file, replace `char diagnostic[2048]{};` with:
+
+```cpp
+char diagnostic[2048]{};
+uint32 instance_layers = 0;
+```
+
+- [ ] **Step 3: Write the two test cases**
+
+In `$W/tests/startup_failures_test.cpp`, insert this block directly above the line `#if defined(_WIN32)` that opens `DWORD WINAPI callback_thread(void*) noexcept`:
+
+```cpp
+void validation_disabled() noexcept
+{
+    const NativeResources before = live;
+    arm(nullptr);
+    const gpu::DeviceInit init = gpu::create_device({.validation = false});
+    check(init.device != nullptr, "device creation without validation succeeds");
+    if (!init.device) return;
+    check(!instance_layers && !init.device->debug_messenger, "validation = false enables no layer and no messenger");
+    gpu::destroy_device(init.device);
+    unchanged(before);
+}
+
+int validation_forwarding_case() noexcept
+{
+#if defined(NDEBUG)
+    printf("SKIP: builds with NDEBUG have no validation.\n");
+    return 77;
+#else
+    gpu::set_error_callback(receive_error);
+    const gpu::DeviceInit init = gpu::create_device();
+    if (init.error == gpu::Error::unsupported)
+    {
+        printf("SKIP: required Vulkan device features are unavailable.\n");
+        return 77;
+    }
+    if (!init.device) return 1;
+    gpu::Device* device = init.device;
+    if (!device->debug_messenger)
+    {
+        printf("SKIP: VK_EXT_debug_utils is unavailable.\n");
+        gpu::destroy_device(device);
+        return 77;
+    }
+    const PFN_vkSubmitDebugUtilsMessageEXT submit_message =
+        gpu::load_instance_proc<PFN_vkSubmitDebugUtilsMessageEXT>(device->instance, "vkSubmitDebugUtilsMessageEXT");
+    check(submit_message != nullptr, "vkSubmitDebugUtilsMessageEXT is available with VK_EXT_debug_utils");
+    if (submit_message)
+    {
+        const VkDebugUtilsMessengerCallbackDataEXT info{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "info probe"};
+        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+        arm(nullptr);
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &info);
+        check(reports == 0, "messages below warning severity are not forwarded");
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+        check(reports == 1 && !reported_fatal && !strcmp(diagnostic, "NoGraphicsAPI validation: warning probe"),
+            "a validation warning reaches the error callback as nonfatal");
+    }
+    gpu::destroy_device(device);
+    gpu::set_error_callback(nullptr);
+    printf("Validation forwarding: %u failures\n", failures);
+    return failures ? 1 : 0;
+#endif
+}
+
+```
+
+Then replace the opening of `main`:
+
+```cpp
+int main()
+{
+    gpu::set_error_callback(receive_error);
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    gpu::DeviceInit init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::out_of_memory, "instance allocation failure returns an error instead of terminating");
+    reported("vkCreateInstance", {});
+```
+
+with:
+
+```cpp
+int main(int argc, char** argv)
+{
+    if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
+    gpu::set_error_callback(receive_error);
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    gpu::DeviceInit init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::out_of_memory, "instance allocation failure returns an error instead of terminating");
+    reported("vkCreateInstance", {});
+    validation_disabled();
+```
+
+- [ ] **Step 4: Register the forwarding test**
+
+In `$W/tests/CMakeLists.txt`, replace:
+
+```cmake
+    add_test(NAME test_startup_failures COMMAND test_startup_failures)
+    set_tests_properties(test_startup_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+```
+
+with:
+
+```cmake
+    add_test(NAME test_startup_failures COMMAND test_startup_failures)
+    set_tests_properties(test_startup_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    # The forwarded probe message prints the "NoGraphicsAPI validation:" prefix on purpose.
+    add_test(NAME test_startup_failures_validation_forwarding COMMAND test_startup_failures --validation-forwarding)
+    set_tests_properties(test_startup_failures_validation_forwarding PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error")
+```
+
+- [ ] **Step 5: Run the build to see it fail**
+
+```bash
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_startup_failures > "$B/red.build" 2>&1; echo build=$?
+grep -cE "designator 'validation' does not refer|no member named 'validation'" "$B/red.build"
+```
+
+Expected: `cfg=ok`, `build=1`, and a count of 1 or more. After step 6 the same grep over a new build log prints `0`. Keep `B` for the next steps.
+
+- [ ] **Step 6: Add the field**
+
+In `$W/include/NoGraphicsAPI/NoGraphicsAPI.hpp`, inside `struct DeviceDesc`, replace:
+
+```cpp
+    uint32 timestamp_query_count = 256; // Per command buffer; zero disables timestamps.
+};
+```
+
+with:
+
+```cpp
+    uint32 timestamp_query_count = 256; // Per command buffer; zero disables timestamps.
+    bool validation = true; // Enables the validation layer when installed. Builds with NDEBUG have no validation.
+};
+```
+
+If that line is not the last member of `DeviceDesc` on `petafab`, put the new line after the last member instead, and say so in the commit message.
+
+- [ ] **Step 7: Read the field and forward the messages**
+
+In `$W/src/NoGraphicsAPI.cpp`, inside `debug_callback`, replace:
+
+```cpp
+        fputs("NoGraphicsAPI validation: ", stderr);
+        fputs(callback_data->pMessage, stderr);
+        fputc('\n', stderr);
+    }
+```
+
+with:
+
+```cpp
+        fputs("NoGraphicsAPI validation: ", stderr);
+        fputs(callback_data->pMessage, stderr);
+        fputc('\n', stderr);
+        if (error_callback)
+        {
+            char message[2048];
+            snprintf(message, sizeof(message), "NoGraphicsAPI validation: %s", callback_data->pMessage);
+            error_callback(message, false);
+        }
+    }
+```
+
+In `create_device`, replace:
+
+```cpp
+    const bool debug_utils_available = has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    const bool validation_available = has_name({layers, layer_count}, "VK_LAYER_KHRONOS_validation");
+```
+
+with:
+
+```cpp
+    const bool debug_utils_available = desc.validation && has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    const bool validation_available = desc.validation && has_name({layers, layer_count}, "VK_LAYER_KHRONOS_validation");
+```
+
+`error_callback` is the thread-local callback that `set_error_callback` sets. Check its name with `grep -n 'error_callback' "$W/src/NoGraphicsAPI.cpp" | head -3` before the edit. If it has another name on `petafab`, use that name.
+
+- [ ] **Step 8: Run the tests to see them pass**
+
+```bash
+cmake --build "$B/dbg" --target test_startup_failures > "$B/green.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_startup_failures' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `build=0`, `test_startup_failures` and `test_startup_failures_validation_forwarding` both `Passed`, and `100% tests passed, 0 tests failed out of 2`. A `Not Run` or a skip of the forwarding test fails this step, because A4 says that the layer is installed.
+
+- [ ] **Step 9: Prove that each new assertion can fail**
+
+Run each call from `$W`, with a 600000 ms Bash timeout:
+
+```bash
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures >/dev/null && $B/dbg/tests/test_startup_failures --validation-forwarding" \
+    --expect '^FAIL: a validation warning reaches the error callback as nonfatal' \
+    --edit src/NoGraphicsAPI.cpp $'char message[2048];\n            snprintf(message, sizeof(message), "NoGraphicsAPI validation: %s", callback_data->pMessage);\n            error_callback(message, false);' \
+           $'char message[2048];\n            snprintf(message, sizeof(message), "NoGraphicsAPI validation: %s", callback_data->pMessage);'
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures >/dev/null && $B/dbg/tests/test_startup_failures" \
+    --expect '^FAIL: validation = false enables no layer and no messenger' \
+    --edit src/NoGraphicsAPI.cpp 'desc.validation && has_name({layers, layer_count}' 'has_name({layers, layer_count}'
+```
+
+Expected: the first line of each call is `KILLED`. The first mutant spans three lines, because `error_callback(message, false);` alone also occurs elsewhere in `src/NoGraphicsAPI.cpp`, and `mutate.sh` needs an old text that occurs exactly once. `char message[2048];` occurs only in `debug_callback`. If the test binary is not at `$B/dbg/tests/test_startup_failures`, find it with `find "$B/dbg" -name test_startup_failures -type f` and use that path in both calls.
+
+- [ ] **Step 10: Check the Release skip**
+
+```bash
+cmake -S "$W" -B "$B/rel" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_startup_failures > "$B/rel.build" 2>&1; echo build=$?
+ctest --test-dir "$B/rel" -R '^test_startup_failures' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `cfg=ok`, `build=0`, `test_startup_failures` `Passed`, and `test_startup_failures_validation_forwarding` `Not Run` with the skip code 77, which CTest prints as `***Skipped`.
+
+- [ ] **Step 11: Commit the code and the tests**
+
+```bash
+cd "$W"
+git add include/NoGraphicsAPI/NoGraphicsAPI.hpp src/NoGraphicsAPI.cpp tests/startup_failures_test.cpp tests/CMakeLists.txt
+git commit -m "feat(validation): forward validation messages to the error callback (<task bead>)" -m "DeviceDesc::validation = false enables neither the validation layer nor its messenger. A warning or an error of the
+validation layer also reaches the error callback as a nonfatal report, so an application sees it without reading
+stderr. Ported from linux-wsi 1fb885a and bbe7ed7, which leave the queue with the WSI callbacks."
+```
+
+- [ ] **Step 12: Document the flag**
+
+In `$W/docs/vulkan-support.md`, replace:
+
+```markdown
+Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+```
+
+with:
+
+```markdown
+Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+`DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
+also reaches the error callback as a nonfatal report.
+```
+
+```bash
+git add docs/vulkan-support.md
+git commit -m "docs(validation): name DeviceDesc::validation and the forwarding (<task bead>)"
+git rev-list --count petafab..validation-forwarding
+```
+
+Expected: `2`.
+
+- [ ] **Step 13: Clean up and record**
+
+```bash
+tmp-rm "$B"
+```
+
+Append to the bd task notes: the outputs of steps 5, 8, 9 and 10, and the tip `git rev-parse validation-forwarding`.
+
+---
+
+### Task 3: Fresh topic `linux-wsi`
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `linux-wsi` starts again from `petafab` and holds 2 commits: the nga-col.50 fix in `swapchain_surface_configuration_changed`, and a window test of a zero drawable extent on Wayland.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab linux-wsi` exits 0, `git rev-list --count petafab..linux-wsi` prints 2, and the tag `pre-wsi-sync/linux-wsi` still holds `bfdbad3`.
+- `git diff petafab linux-wsi -- include/` is empty. No callback name of the spec appears in the diff.
+- In `swapchain_surface_configuration_changed`, the `UINT_MAX` test reads `capabilities.currentExtent`, and the size comparisons keep `drawable_extent()`. The commit message of the fix states the remaining symptom from the spec, and that no automated test covers it.
+- A new window test executable links `NoGraphicsAPI_linux_window`, is registered inside `if(TARGET NoGraphicsAPI_linux_window)` with `SKIP_RETURN_CODE 77`, and checks: with `extent = {0, 0}`, `acquire` returns an empty `SwapchainFrame`; after a nonzero `extent`, the next `acquire` returns a frame of that size. It exits 77 on X11 and when no window opens.
+- The window test passes on this machine under Wayland in a Debug and a Release build.
+- The test does not repeat a check that upstream's `test_presentation` makes.
+
+**Files (expected):**
+- Modify: `src/NoGraphicsAPI.cpp` (`swapchain_surface_configuration_changed`)
+- Create: `tests/zero_extent_linux_test.cpp`
+- Modify: `tests/CMakeLists.txt`
+
+**Interfaces:**
+- Consumes: `LinuxWindow { void* display; void* wayland_surface; unsigned long x11_window; uint32x2 extent; }` and `DeviceDesc::window` (source: existing on `petafab`). `void* open_example_window(const char* title, uint32 width, uint32 height)` of `examples/common/example_window_linux.cpp`, built as the CMake target `NoGraphicsAPI_linux_window` (source: existing on `petafab`). `gpu::acquire(CommandBuffer*) -> SwapchainFrame` (source: existing). Branch `petafab` and tag `pre-wsi-sync/linux-wsi` (source: Task 1 Produces).
+- Produces: branch `linux-wsi` on `petafab` with 2 commits. The CTest test of the zero extent, named by the specifier (the spec leaves the name to the builder). Task 10 names that test in the gate.
+
+**Assumptions:**
+- A1: on `petafab`, `swapchain_surface_configuration_changed` computes `const VkExtent2D extent = drawable_extent(*swapchain.state, capabilities);` and compares `extent.width == variable_extent`, so the `UINT_MAX` test never fires on Linux (source: `git show upstream/petafab:src/NoGraphicsAPI.cpp`, 2026-12-13, bead nga-col.50).
+- A2: `drawable_extent()` returns `{}` for a zero `window->extent` when `currentExtent` is `UINT_MAX`, and `acquire` returns `{}` when the recreated swapchain has a zero size (source: same file, `drawable_extent` and `acquire`, 2026-12-13).
+- A3: `open_example_window(nullptr, ...)` returns a `LinuxWindow*` with an unmapped surface, or null when neither Wayland nor X11 is reachable (source: `examples/common/example_window_linux.cpp` of `petafab`, 2026-12-13).
+- A4: upstream's `tests/presentation_linux_test.cpp` has no zero-extent case (source: spec review of 2026-12-13).
+- A5: the old `linux-wsi` worktree is clean, and the branch can move with `git switch -C linux-wsi petafab` after Task 1 tagged its tip.
+
+---
+
+### Task 4: Replay `device-lost` and fold `presentation-device-lost` into it
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `device-lost` holds its commits on top of `petafab`, plus the present-fence cases of `presentation-device-lost` in a window test executable of the topic.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab device-lost` exits 0. The `range-diff` against `pre-wsi-sync/device-lost` shows each old commit replayed or dropped with its reason in the bd task notes.
+- The cases of `4097c8a`, `ad10ced` and `ce23312` run in a window test executable that links `NoGraphicsAPI_linux_window` and uses upstream's test window. Their checks stay the same. Nothing in them uses `create_surface` or a headless surface.
+- The test executable is registered inside `if(TARGET NoGraphicsAPI_linux_window)` with `SKIP_RETURN_CODE 77`.
+- Every test that `pre-wsi-sync/device-lost` and `pre-wsi-sync/presentation-device-lost` ran passes on this machine, in a Debug build, with the window tests under Wayland. The window test also passes in a Release build. The cases that `ce23312` skips without swapchain maintenance keep that skip as a per-case skip, so the executable still reports `Passed` on this machine.
+- `git diff petafab device-lost -- include/` holds no retired callback name.
+
+**Files (expected):**
+- Modify: the files of the `device-lost` commits (through the rebase)
+- Create: `tests/device_lost_present_linux_test.cpp`
+- Modify: `tests/CMakeLists.txt`
+- Modify: `tests/startup_failures_test.cpp` (the present-fence cases leave it)
+
+**Interfaces:**
+- Consumes: `LinuxWindow`, `open_example_window` and the target `NoGraphicsAPI_linux_window` (source: existing on `petafab`). The commits of `pre-wsi-sync/presentation-device-lost` that are not in `pre-wsi-sync/device-lost` or `pre-wsi-sync/linux-wsi` (source: Task 1 Produces). Branch `petafab` (source: Task 1 Produces).
+- Produces: branch `device-lost` on `petafab`, which also holds the present-fence window test. The CTest name of that test, named by the specifier. Task 10 names it in the gate.
+
+**Assumptions:**
+- A1: the present-fence cases of `presentation-device-lost` need a presenting surface only, and no callback behavior (source: `git show 4097c8a ad10ced ce23312`, to read at dispatch).
+- A2: the worktree `.worktrees/device-lost` is clean and on `device-lost` (source: `git worktree list`, 2026-12-13).
+- A3: the old joint resolution of `linux-wsi` × `device-lost` in `rr-cache` concerns the callbacks and does not apply (source: spec, "The other topics").
+
+---
+
+### Task 5: Replay `pr/16-fixes` and fold `presentation-pr/16` into it
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `pr/16-fixes` holds its commits on top of `petafab`, plus the case of `presentation-pr/16` (a driver that exposes only the EXT `swapchain_maintenance1`) in a window test executable of the topic.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab pr/16-fixes` exits 0. The `range-diff` against `pre-wsi-sync/pr-16-fixes` shows each old commit replayed or dropped with its reason in the bd task notes. The frozen branch `pr/16-device-diagnostics` is not an ancestor of the result.
+- The cases of `18a1a40` and `12ce343` run in a window test executable that links `NoGraphicsAPI_linux_window` and uses upstream's test window, with the same checks, inside `if(TARGET NoGraphicsAPI_linux_window)` with `SKIP_RETURN_CODE 77`.
+- Every test that `pre-wsi-sync/pr-16-fixes` and `pre-wsi-sync/presentation-pr-16` ran passes on this machine in a Debug build, the window test under Wayland. The window test also passes in a Release build.
+- `git diff petafab pr/16-fixes -- include/` holds no retired callback name.
+
+**Files (expected):**
+- Modify: the files of the `pr/16-fixes` commits (through the rebase)
+- Create: `tests/swapchain_maintenance_ext_linux_test.cpp`
+- Modify: `tests/CMakeLists.txt`
+
+**Interfaces:**
+- Consumes: `LinuxWindow`, `open_example_window` and the target `NoGraphicsAPI_linux_window` (source: existing on `petafab`). The commits of `pre-wsi-sync/presentation-pr-16` that are not in `pre-wsi-sync/pr-16-fixes` or `pre-wsi-sync/linux-wsi` (source: Task 1 Produces).
+- Produces: branch `pr/16-fixes` on `petafab`, which also holds the EXT-only window test. The CTest name of that test, named by the specifier. Task 10 names it in the gate.
+
+**Assumptions:**
+- A1: `f45c288` changed swapchain code that `pr/16-fixes` touches, so the rebase conflicts there (source: spec, "The other topics").
+- A2: the worktree `.worktrees/pr16-fixes` is clean and on `pr/16-fixes` (source: `git worktree list`, 2026-12-13).
+- A3: the EXT-only case filters the device extension list through the wrapper of upstream's test hooks, as `12ce343` says (source: `git show 12ce343`, to read at dispatch).
+
+---
+
+### Task 6: Replay `clang-warnings` and `debug-utils`
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branches `clang-warnings` and `debug-utils` hold their commits on top of `petafab`.
+
+**Acceptance criteria:**
+- For each branch, `git merge-base --is-ancestor petafab <branch>` exits 0, and the `range-diff` against its `pre-wsi-sync/` tag shows each old commit replayed or dropped with its reason in the bd task notes.
+- A Release build of the target `NoGraphicsAPI` from `clang-warnings` prints none of the warnings that its commits fix, and the same build of `petafab` prints them, or the bd task notes say which ones upstream fixed.
+- `test_debug_utils` passes in a Debug and a Release build of `debug-utils`.
+- `git merge-tree --write-tree --name-only debug-utils validation-forwarding` reports no conflict. If it does, the bd task notes record the conflict for Task 10.
+
+**Files (expected):**
+- Modify: the files of the `clang-warnings` and `debug-utils` commits (through the rebase)
+
+**Interfaces:**
+- Consumes: branch `petafab` and the tags `pre-wsi-sync/clang-warnings` and `pre-wsi-sync/debug-utils` (source: Task 1 Produces). Branch `validation-forwarding` (source: Task 2 Produces).
+- Produces: branches `clang-warnings` and `debug-utils` on `petafab`.
+
+**Assumptions:**
+- A1: `debug-utils` enables `VK_EXT_debug_utils` in every build for object names, independently of `debug_utils_available` (source: `CLAUDE.md` row of `debug-utils`).
+- A2: `git merge-tree` of the old `linux-wsi` and `debug-utils` was clean on 2026-12-13, so the messenger block of `validation-forwarding` is expected to merge clean too.
+- A3: the worktrees `.worktrees/clang-warnings` and `.worktrees/debug-utils` are clean (source: `git worktree list`, 2026-12-13).
+
+---
+
+### Task 7: Replay `surface-formats`
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `surface-formats` holds its commits on top of `petafab`, adapted to the swapchain code of `f45c288`.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab surface-formats` exits 0, and the `range-diff` against `pre-wsi-sync/surface-formats` shows each old commit replayed, adapted or dropped with its reason in the bd task notes.
+- The swapchain setup queries the surface formats once, as nga-col.5 requires, on the code path of `LinuxWindow` and of Win32.
+- Every test that `pre-wsi-sync/surface-formats` added passes in a Debug build, and a window test that the task adds also passes in a Release build. A test of that topic that needed the callbacks uses upstream's test window, inside `if(TARGET NoGraphicsAPI_linux_window)`, or is dropped with the reason.
+- `test_presentation` of upstream passes in a Debug build of the topic under Wayland.
+
+**Files (expected):**
+- Modify: `src/NoGraphicsAPI.cpp` (through the rebase)
+- Modify: the test files of the `surface-formats` commits (through the rebase)
+
+**Interfaces:**
+- Consumes: branch `petafab` and tag `pre-wsi-sync/surface-formats` (source: Task 1 Produces).
+- Produces: branch `surface-formats` on `petafab`. When the task adds a window test, its CTest name, named by the specifier. Task 10 names it in the gate.
+
+**Assumptions:**
+- A1: `f45c288` changed swapchain code that `surface-formats` touches, so the rebase conflicts there (source: spec, "The other topics").
+- A2: the worktree `.worktrees/surface-formats` is clean (source: `git worktree list`, 2026-12-13).
+
+---
+
+### Task 8: Replay `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric`
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `calibrated-timestamps` holds its commits on top of `petafab`, and `feature/nga-col.57-fragment-barycentric` holds its commits on top of the replayed `calibrated-timestamps`.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab calibrated-timestamps` and `git merge-base --is-ancestor calibrated-timestamps feature/nga-col.57-fragment-barycentric` both exit 0.
+- The `range-diff` of each branch against its `pre-wsi-sync/` tag shows each old commit replayed or dropped with its reason in the bd task notes.
+- The tests that each topic added pass in a Debug build. The Metal part of `calibrate_timestamps` keeps its definition, adapted by reading, and the bd task notes say that it was not compiled.
+
+**Files (expected):**
+- Modify: the files of the commits of both topics (through the rebase)
+
+**Interfaces:**
+- Consumes: branch `petafab` and the tags `pre-wsi-sync/calibrated-timestamps` and `pre-wsi-sync/feature-nga-col.57-fragment-barycentric` (source: Task 1 Produces).
+- Produces: branches `calibrated-timestamps` on `petafab` and `feature/nga-col.57-fragment-barycentric` on `calibrated-timestamps`.
+
+**Assumptions:**
+- A1: `feature/nga-col.57-fragment-barycentric` is cut from `calibrated-timestamps`, because both change the size of `enabled_device_extensions` (source: `CLAUDE.md` row of that topic).
+- A2: the worktrees `.worktrees/calibrated-timestamps` and `.worktrees/feature/nga-col.57-fragment-barycentric` are clean when the task starts. The second is the worktree of the session that wrote this plan, so check that no session still works in it (`worktree-owners`).
+
+---
+
+### Task 9: Replay `imgui-backend` and fold `presentation-imgui` into it
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** The branch `imgui-backend` holds its commits on top of `petafab`, plus the SDL3 ImGui example of `presentation-imgui`, which now fills a `LinuxWindow` from SDL3 window properties and has no validation counter.
+
+**Acceptance criteria:**
+- `git merge-base --is-ancestor petafab imgui-backend` exits 0. The `range-diff` against `pre-wsi-sync/imgui-backend` and the replay of the own commits of `pre-wsi-sync/presentation-imgui` show each old commit replayed, adapted or dropped with its reason in the bd task notes.
+- The example fills one `LinuxWindow` from `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`, `SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER`, `SDL_PROP_WINDOW_X11_DISPLAY_POINTER` and `SDL_PROP_WINDOW_X11_WINDOW_NUMBER`, passes its address in `DeviceDesc::window`, keeps it alive until after `destroy_device`, and writes `extent` from `SDL_GetWindowSizeInPixels` before each `acquire`.
+- The example has no count of `NoGraphicsAPI validation:` messages and no exit status that depends on one. Nothing in it uses `create_surface`, `SDL_Vulkan_CreateSurface`, `instance_extensions` or `drawable_extent`.
+- The examples build with `NOGRAPHICSAPI_BUILD_EXAMPLES=ON` and `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON` prints no `FAILED:` line, and the tests of `imgui-backend` pass in a Debug build.
+- The owner runs the example on KDE Wayland, resizes it by hand and with `SDL_SetWindowSize(900, 600)`, and confirms that the swapchain follows the window size and the image does not stretch. The bd task notes record the answer.
+- `2026-10-28-imgui-backend.md` on branch `plans` no longer names the merge of `linux-wsi` and `imgui-backend`, `create_surface`, `SDL_Vulkan_CreateSurface` or the other callbacks as the APIs of the example. Its assumption A3 names no `linux-wsi` forwarding. The edit is one commit on `plans`.
+
+**Files (expected):**
+- Modify: the files of the `imgui-backend` commits (through the rebase)
+- Modify: `examples/imgui/imgui_example.cpp`
+- Modify: `examples/imgui/CMakeLists.txt`
+- Modify: `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans/2026-10-28-imgui-backend.md`
+
+**Interfaces:**
+- Consumes: `LinuxWindow` and `DeviceDesc::window` (source: existing on `petafab`). The SDL3 properties named above and `SDL_GetWindowSizeInPixels` (source: `/usr/include/SDL3/SDL_video.h`). The own commits of `pre-wsi-sync/presentation-imgui` (source: Task 1 Produces).
+- Produces: branch `imgui-backend` on `petafab`, which also holds the SDL3 ImGui example. The example is the reference code for the torus-engine migration bead of the section "Finish".
+
+**Assumptions:**
+- A1: the example today creates its surface with `SDL_Vulkan_CreateSurface` through `create_surface` and counts validation messages through the error callback (source: `examples/imgui/imgui_example.cpp` on `integration`, lines 22 and 29-69, read 2026-12-13).
+- A2: the example CMake finds SDL3 itself and does not depend on the SDL3 adapter that `903f80d` removed (source: spec, "The other topics").
+- A3: the worktree `.worktrees/imgui-backend` is clean (source: `git worktree list`, 2026-12-13).
+
+---
+
+### Task 10: Rebuild `integration`, update `CLAUDE.md`, run the gate and the epic review
+
+**Status:** tapered — specify at dispatch
+**Spec-base:** —
+
+**Deliverable:** `integration` is rebuilt from the new `petafab` with `--no-ff` merges of the new queue and the `CLAUDE.md` commits, the new gate passes on it, and one `review-branch` run reviews the whole fork diff.
+
+**Acceptance criteria:**
+- The first parent chain of `integration` starts at `petafab`, then holds one `--no-ff` merge per topic in this order: `device-lost`, `validation-forwarding`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`, plus `CLAUDE.md` commits. `git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'` prints nothing.
+- Each merge message lists the drops of its topic from the bd task notes, and each conflict between two topics that the merge met, with the file, the topic that holds the resolution and the reason. The `CLAUDE.md` commit lists the topics that left the queue (`upstream-test-fixes`, `presentation-device-lost`, `presentation-pr/16`, `presentation-imgui`) and the retired `linux-wsi` commits, each with its reason.
+- `CLAUDE.md` names `petafab` `ee7545d` or newer as the base, holds the new rows `validation-forwarding` and `linux-wsi`, has no row of the four topics that left, has the new replay order, and has the gate of the spec section "Gate change". The rerere text about the `linux-wsi` × `device-lost` joint and the `presentation-device-lost` merge is gone. The sentence about the nga-col.33 joint in `tests/startup_failures_test.cpp` is kept with its new commit if that joint still exists after the merges, and removed if it does not.
+- The gate passes: `suite=0`, `release=0`, no `FAILED:` line in the examples build and at least one example executable built by it, a `Passed` line for `test_presentation` and for each fork window test of Tasks 3, 4, 5 and 7, and `--no-tests=error` on each `ctest` call. It runs with `WAYLAND_DISPLAY` set. The Release run builds and runs the fork window tests next to `test_startup_failures` and `test_debug_utils`, and its log holds a `Passed` line for each of them.
+- `git diff petafab integration -- include/` holds none of `create_surface`, `drawable_extent)(`, `wsi_user`, `instance_extensions =` or `instance_extension_count`.
+- `git rerere status` prints nothing after each merge. Each rerere-resolved file was compared with `git diff petafab -- <file>`.
+- `review-branch --base petafab` over `integration` ran once in the main checkout. Each finding is fixed on its topic and merged again, filed as a bead under nga-col, or rejected with evidence, and the epic notes hold the list.
+
+**Files (expected):**
+- Modify: `CLAUDE.md` (on `integration`)
+
+**Interfaces:**
+- Consumes: branch `petafab` and tag `pins/integration-<sha>` (source: Task 1 Produces). Branches `validation-forwarding` (Task 2), `linux-wsi` (Task 3), `device-lost` (Task 4), `pr/16-fixes` (Task 5), `clang-warnings` and `debug-utils` (Task 6), `surface-formats` (Task 7), `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric` (Task 8), `imgui-backend` (Task 9). The CTest names of the window tests (Tasks 3, 4, 5 and 7 Produces).
+- Produces: branch `integration` at a new sha, with the gate output in the bd task notes. The section "Finish" reads that sha.
+
+**Assumptions:**
+- A1: the main checkout is on `integration` and clean, and `integration` can move with `git switch -C integration petafab` in it after Task 1 tagged the old tip (source: `CLAUDE.md` "Upstream sync" step 4).
+- A2: the gate command of `CLAUDE.md` section "Gate" is the base that the spec section "Gate change" amends (source: `CLAUDE.md`, 2026-12-13).
+- A3: `review-branch` accepts `--base <ref>` and reviews the repository of its working directory (source: the review-branch skill).
+
+---
+
+## Finish
+
+This section replaces Execution Handoff step 10. Run it after Task 10 closes.
+
+1. Report to the owner: the new `integration` sha, the range-diff summary of each topic, each dropped or retired commit with its reason, each Metal adaptation, the gate output, and the triage list of the `review-branch` run.
+2. Rollback before a push, when the owner asks for it: reset each queue branch to its `pre-wsi-sync/` tag with `git switch -C <branch> <tag>` in its worktree, `git branch -f petafab 0e1ef38`, and `git switch -C integration pins/integration-<sha>` in the main checkout. Delete the branch `validation-forwarding` and its worktree. Ask the owner before any push. On a yes, push the tags first, in their own `git push origin <tags>`: `pins/integration-<sha>` and the `pre-wsi-sync/*` tags. Then push the new branch `validation-forwarding`, then `--force-with-lease` each rewritten topic, `petafab` and `integration`. The owner decides whether the remote branches of the four topics that left the queue are deleted.
+3. File one bead in torus-engine (`~/katsepolygon/torus-engine`, under its project epic for the NoGraphicsAPI fork, or its triage epic): move from the WSI callbacks to a `LinuxWindow` from SDL3 window properties, with `extent` written before each acquire, then move the pin to the new `integration` sha. The bead names the files of the spec section "Follow-ups filed by the plan": `src/Gpu/Device.cpp`, `src/Gpu/Device.hpp` (`WsiCallbacks`), `src/App`, `tests/Unit/App/WindowTests.cpp`, `tests/Gpu/DeviceTests.cpp`, `tests/Gpu/DeviceWindowTests.cpp`, `tests/Gpu/OverlayWindowTests.cpp` and `tests/Gpu/TerrainPassWindowTests.cpp`. It names the SDL3 ImGui example of `imgui-backend` as the reference code, and the tag `pre-wsi-sync/linux-wsi` as the old design.
+4. Close nga-col.50 with a note: fixed by the `linux-wsi` commit of Task 3, no automated test, the detector is review. Close nga-col.51 as obsolete: no application extension list is left.
+5. After the push, remove the worktrees of the four topics that left the queue (`.worktrees/upstream-test-fixes`, `.worktrees/presentation-device-lost`, `.worktrees/presentation-pr16`, `.worktrees/presentation-imgui`). For each one, `git -C <worktree> status --porcelain` must print nothing, then run `git worktree remove <worktree>`. Delete the local branches only when the owner says so. The `pre-wsi-sync/*` tags keep their commits.
+6. Tell the owner that nga-col.50 can be offered upstream. Per `CLAUDE.md`, the owner does that, not an agent.
+7. `bd close` the epic after the push, or leave it open with the state in its notes when the owner holds the push.
