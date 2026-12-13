@@ -4010,8 +4010,8 @@ One acceptance criterion needs the owner: a resize by hand and with `SDL_SetWind
 
 ### Task 10: Rebuild `integration`, update `CLAUDE.md`, run the gate and the epic review
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** `integration` is rebuilt from the new `petafab` with `--no-ff` merges of the new queue and the `CLAUDE.md` commits, the new gate passes on it, and one `review-branch` run reviews the whole fork diff.
 
@@ -4024,8 +4024,13 @@ One acceptance criterion needs the owner: a resize by hand and with `SDL_SetWind
 - `git rerere status` prints nothing after each merge. Each rerere-resolved file was compared with `git diff petafab -- <file>`.
 - `review-branch --base petafab` over `integration` ran once in the main checkout. Each finding is fixed on its topic and merged again, filed as a bead under nga-col, or rejected with evidence, and the epic notes hold the list.
 
-**Files (expected):**
-- Modify: `CLAUDE.md` (on `integration`)
+**Files:**
+- Modify: `tests/CMakeLists.txt` (on `validation-forwarding`, in `.worktrees/validation-forwarding`. Step 4 moves the registration of `test_startup_failures_validation_forwarding` above `add_test(NAME test_startup_failures ...)`.)
+- Modify: `tests/startup_failures_test.cpp` (on `validation-forwarding`. Step 4 moves `validation_disabled` and `validation_forwarding_case` above `optional_capabilities`, and the `--validation-forwarding` line of `main()` below `gpu::set_error_callback(receive_error);`.)
+- Modify: `docs/vulkan-support.md` (on `validation-forwarding`. Step 7 gives the two sentences of the topic a paragraph of their own.)
+- Modify: `CLAUDE.md` (on `integration`, in the main checkout. Step 13 carries it over, step 14 edits it.)
+
+The helper scripts live in the scratch directory of step 2, outside every checkout.
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pins/integration-<sha>` (source: Task 1 Produces). Branches `validation-forwarding` (Task 2), `linux-wsi` (Task 3), `device-lost` (Task 4), `pr/16-fixes` (Task 5), `clang-warnings` and `debug-utils` (Task 6), `surface-formats` (Task 7), `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric` (Task 8), `imgui-backend` (Task 9). The CTest names of the window tests (Tasks 3, 4, 5 and 7 Produces).
@@ -4035,6 +4040,957 @@ One acceptance criterion needs the owner: a resize by hand and with `SDL_SetWind
 - A1: the main checkout is on `integration` and clean, and `integration` can move with `git switch -C integration petafab` in it after Task 1 tagged the old tip (source: `CLAUDE.md` "Upstream sync" step 4).
 - A2: the gate command of `CLAUDE.md` section "Gate" is the base that the spec section "Gate change" amends (source: `CLAUDE.md`, 2026-12-13).
 - A3: `review-branch` accepts `--base <ref>` and reviews the repository of its working directory (source: the review-branch skill).
+
+All three hold on 2026-12-13: the main checkout is clean on `integration` `4afbe3f`, which `pins/integration-4afbe3f` tags. The gate of `CLAUDE.md` is the block of section "Gate" at `4afbe3f`. Writing-plans Execution Handoff step 9 runs `review-branch` with `--base`. An implementer cannot invoke a skill, so step 18 stops and the orchestrator runs steps 19 and 20.
+
+**What the trial showed** (detached scratch worktrees, rerere off, 2026-12-13, every topic at its tip after Tasks 1 to 9, `calibrated-timestamps` `8fef24f` and `feature/nga-col.57-fragment-barycentric` `9c6e350` from Task 8):
+- `git merge-tree` of the 45 pairs of the 10 topics conflicts in two pairs only. `device-lost` × `validation-forwarding` conflicts in `tests/CMakeLists.txt` and `tests/startup_failures_test.cpp`. `validation-forwarding` × `debug-utils` conflicts in `docs/vulkan-support.md`. The adjacent additions in `if(TARGET NoGraphicsAPI_linux_window)` that Task 3 expected do not conflict: `linux-wsi` adds to the block of `test_presentation`, and the window tests of `device-lost` and `pr/16-fixes` sit in blocks of their own.
+- `device-lost` × `validation-forwarding`: both topics add lines at the same three places. In `tests/CMakeLists.txt` they add after `set_tests_properties(test_startup_failures ...)`. In `tests/startup_failures_test.cpp` they add after the closing brace of `optional_capabilities`, and as the first line of `main()`. Both also change `int main()` to `int main(int argc, char** argv)`, and git merges that identical change.
+- `debug-utils` × `validation-forwarding`: `debug-utils` rewrites the line "Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.", and `validation-forwarding` adds its two sentences right below that line.
+- **The mechanism.** `validation-forwarding`, the topic that both conflicts share, moves its own lines so that at least one unchanged line separates them from the lines of the other topic. git then merges both pairs with no conflict. Every merge into `integration` is clean, no resolution exists on `integration` alone, and no topic needs another. `b4a2007` of `calibrated-timestamps` ("place the calibration members away from lines that other topics edit") is the precedent. Two alternatives are rejected. A merge of `device-lost` into `validation-forwarding` brings back a joint topic, which the spec retires. rerere plus a merge message keeps the resolution on `integration` only, which the Global Constraints forbid (nga-col.33).
+- With the moved lines, the 10 merges in the order of the acceptance criteria exit 0 and give the tree `6b7c932207c5f9627d9cb2d15f3e446ef35f8b16`. The two topic commits give the trees `617255315cbd3890ea4383d21ba2901e02bc5175` (tests) and `33d71b6d7c667bf328382b2a5f8187307a7bdb4e` (docs). `test_startup_failures` and `test_startup_failures_validation_forwarding` passed on the moved topic in a Debug build with 0 warnings. `main()` of the merged file reads the `--device-lost` line, then `gpu::set_error_callback(receive_error);`, then the `--validation-forwarding` line.
+- For each merge, `git merge-tree --write-tree <merge>^1 <merge>^2` gives the tree of the merge. So no file holds a combination that only `integration` carries, and the nga-col.33 joint in `main()` of `tests/startup_failures_test.cpp` no longer exists. `CLAUDE.md` loses that sentence. On the old `integration`, 3 of its 13 merges differ from that tree: `linux-wsi`, `presentation-device-lost` and `presentation-pr/16`.
+- The new gate, extracted from the edited `CLAUDE.md`, passed on the trial tree in 41 s: `suite=0` (89 tests, `test_imgui_spirv_embedded` skipped, as Task 9 recorded), `release=0` (10 tests, `test_startup_failures_validation_forwarding` skipped under `NDEBUG`, as Task 2 recorded), `examples=0`, no `FAILED:` line, 5 example executables, no `MISSING:` line.
+- `git diff petafab <trial> -- include/` holds 0 lines with a retired callback name. The old `integration` against the old `petafab` holds 6.
+
+The merges of step 11 run in the main checkout, where `rerere.enabled` is on and the rr-cache holds 28 entries of the old joints. rerere acts only on a conflict, and every merge of step 11 is clean. Steps 3, 8 and 9 read with `git merge-tree` or run with `-c rerere.enabled=false`, so nothing is recorded there.
+
+Each step sets its own variables, because the shell of one Bash call does not reach the next one. Step 2 writes the path of the scratch directory to `.git/nga-wsi-sync-task10` of the main checkout, and later steps read it back.
+
+- [ ] **Step 1: Check the state before the rebuild**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+V=$M/.worktrees/validation-forwarding
+cd "$M"
+git status --porcelain
+git rev-parse --abbrev-ref HEAD
+git rev-parse --short=7 integration 'pins/integration-4afbe3f^{commit}' petafab
+git merge-base --is-ancestor petafab integration; echo "anc=$?"
+for i in 8 9; do bd show nga-col.59.$i --json | python3 -c 'import json, sys; d = json.load(sys.stdin); d = d[0] if isinstance(d, list) else d; print(d["id"], d["status"])'; done
+for b in device-lost validation-forwarding linux-wsi pr/16-fixes clang-warnings debug-utils surface-formats calibrated-timestamps \
+         feature/nga-col.57-fragment-barycentric imgui-backend; do
+    git merge-base --is-ancestor petafab "$b"; a=$?
+    echo "$b $(git rev-parse --short=7 "$b^{tree}") anc=$a"
+done
+git merge-base --is-ancestor calibrated-timestamps feature/nga-col.57-fragment-barycentric; echo "cut=$?"
+git -C "$V" status --porcelain
+git -C "$V" rev-parse --abbrev-ref HEAD
+git rerere status
+git -C /tmp/imgui-ref/src rev-parse HEAD
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+test -e "$M/.git/nga-wsi-sync-task10" && echo "LEFTOVER: $(cat "$M/.git/nga-wsi-sync-task10")"
+worktree-owners --json "$M" | python3 -c '
+import json, sys
+for tree in json.load(sys.stdin)["worktrees"]:
+    if tree["path"].endswith("/.worktrees/validation-forwarding"):
+        owners = [owner["kind"] + ":" + str(owner.get("session_title")) for owner in tree["owners"] if owner["state"] == "live"]
+        print("validation-forwarding", "dirty=" + str(tree["dirty"]), "owners=" + ",".join(owners))
+'
+```
+
+Expected, in this order:
+- no status line, then `integration`.
+- `4afbe3f`, `4afbe3f`, `ee7545d`, then `anc=1` (step 12 prints `anc=0`).
+- `nga-col.59.8 closed` and `nga-col.59.9 closed`.
+- ten topic lines:
+  ```
+  device-lost 0fca0e2 anc=0
+  validation-forwarding d9dde71 anc=0
+  linux-wsi 037e57c anc=0
+  pr/16-fixes 0326d71 anc=0
+  clang-warnings ef60e31 anc=0
+  debug-utils f8da466 anc=0
+  surface-formats 6bd2e2a anc=0
+  calibrated-timestamps 2426e9d anc=0
+  feature/nga-col.57-fragment-barycentric a1f199a anc=0
+  imgui-backend a6de3b4 anc=0
+  ```
+- `cut=0`, no status line of the topic worktree, `validation-forwarding`, no `git rerere status` line.
+- `b916186e66aa3c02b72c6ca17455516512ed8049`, then `wayland=<name>`, and no `LEFTOVER:` line.
+- `validation-forwarding dirty=0 owners=`.
+
+Stop and report on any other output. A tree that differs means that its topic moved after the trial of this task. A missing `/tmp/imgui-ref/src` takes the clone command of the Global Constraints first, then this step again. A missing `wayland=` line breaks the Global Constraints. A `LEFTOVER:` line means that an earlier run did not finish: read that directory before you go on. An owner of the topic worktree other than an entry of your own dispatch means that another session works there.
+
+- [ ] **Step 2: Make the scratch directory, the attribution file and the pair check**
+
+Replace the two placeholder lines of the `printf` with the two attribution lines that your session carries (Global Constraints, last bullet). Every commit message of this task takes them from `$S/attribution`.
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(mktemp -d /tmp/nga-wsi-sync.XXXX)
+printf '%s\n' "$S" > "$M/.git/nga-wsi-sync-task10"
+printf '%s\n' '<Co-Authored-By line>' '<Claude-Session line>' > "$S/attribution"
+cat > "$S/pairs.py" <<'PYEOF'
+#!/usr/bin/env python3
+"""Run git merge-tree on each pair of queue topics and print each conflicting pair with its files."""
+import subprocess
+import sys
+
+main_checkout = sys.argv[1]
+TOPICS = ["device-lost", "validation-forwarding", "linux-wsi", "pr/16-fixes", "clang-warnings", "debug-utils", "surface-formats",
+          "calibrated-timestamps", "feature/nga-col.57-fragment-barycentric", "imgui-backend"]
+pairs = conflicts = 0
+for i, first in enumerate(TOPICS):
+    for second in TOPICS[i + 1:]:
+        result = subprocess.run(["git", "-C", main_checkout, "merge-tree", "--write-tree", "--name-only", first, second], capture_output=True, text=True)
+        pairs += 1
+        if result.returncode == 0:
+            continue
+        assert result.returncode == 1, result.stderr
+        files = result.stdout.split("\n\n", 1)[0].splitlines()[1:]
+        conflicts += 1
+        print("CONFLICT %s x %s: %s" % (first, second, " ".join(files)))
+print("pairs=%d conflicts=%d" % (pairs, conflicts))
+PYEOF
+echo "$S"
+cat "$S/attribution"
+```
+
+Expected: the scratch path `/tmp/nga-wsi-sync.<4 chars>`, then the two attribution lines, the first starting `Co-Authored-By: ` and the second `Claude-Session: `.
+
+- [ ] **Step 3: See the two conflicting pairs**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+python3 "$S/pairs.py" "$M"
+```
+
+Expected (before):
+
+```
+CONFLICT device-lost x validation-forwarding: tests/CMakeLists.txt tests/startup_failures_test.cpp
+CONFLICT validation-forwarding x debug-utils: docs/vulkan-support.md
+pairs=45 conflicts=2
+```
+
+Step 8 prints `pairs=45 conflicts=0`. Stop and report on any other conflicting pair: this task has no resolution for it.
+
+- [ ] **Step 4: Move the test lines of `validation-forwarding`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+V=$M/.worktrees/validation-forwarding
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cat > "$S/place_tests.py" <<'PYEOF'
+#!/usr/bin/env python3
+"""Move the validation-forwarding test lines away from the lines that device-lost adds (nga-col.59.10)."""
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+
+
+def edit(rel, pairs):
+    path = root / rel
+    text = path.read_text()
+    for old, new in pairs:
+        assert text.count(old) == 1, (rel, old[:60], text.count(old))
+        text = text.replace(old, new)
+    path.write_text(text)
+    print("edited", rel)
+
+
+test = (root / "tests/startup_failures_test.cpp").read_text()
+start = test.index("void validation_disabled() noexcept\n")
+end = test.index("#if defined(_WIN32)\nDWORD WINAPI callback_thread(void*) noexcept\n")
+block = test[start:end]
+assert block.endswith("#endif\n}\n\n") and block.count("\nint validation_forwarding_case() noexcept\n") == 1, block[-40:]
+edit("tests/startup_failures_test.cpp", [
+    (block, ""),
+    ("void optional_capabilities(gpu::Device* device) noexcept\n", block + "void optional_capabilities(gpu::Device* device) noexcept\n"),
+    ("int main(int argc, char** argv)\n{\n"
+     "    if (argc == 2 && !strcmp(argv[1], \"--validation-forwarding\")) return validation_forwarding_case();\n"
+     "    gpu::set_error_callback(receive_error);\n",
+     "int main(int argc, char** argv)\n{\n"
+     "    gpu::set_error_callback(receive_error);\n"
+     "    if (argc == 2 && !strcmp(argv[1], \"--validation-forwarding\")) return validation_forwarding_case();\n"),
+])
+
+forwarding = (
+    "    # The forwarded probe message prints the \"NoGraphicsAPI validation:\" prefix on purpose.\n"
+    "    add_test(NAME test_startup_failures_validation_forwarding COMMAND test_startup_failures --validation-forwarding)\n"
+    "    set_tests_properties(test_startup_failures_validation_forwarding PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION \"Validation Error\")\n")
+edit("tests/CMakeLists.txt", [
+    (forwarding, ""),
+    ("    add_test(NAME test_startup_failures COMMAND test_startup_failures)\n",
+     forwarding + "    add_test(NAME test_startup_failures COMMAND test_startup_failures)\n"),
+])
+PYEOF
+python3 "$S/place_tests.py" "$V"
+git -C "$V" diff --stat
+```
+
+Expected:
+
+```
+edited tests/startup_failures_test.cpp
+edited tests/CMakeLists.txt
+ tests/CMakeLists.txt            |   4 +-
+ tests/startup_failures_test.cpp | 110 ++++++++++++++++++++--------------------
+ 2 files changed, 57 insertions(+), 57 deletions(-)
+```
+
+An `AssertionError` means that the text of the topic differs from `9258102`: stop and report. The script moves text and changes none. `validation_forwarding_case` sets the same error callback itself, so the line in `main()` behaves the same after `gpu::set_error_callback(receive_error);`.
+
+- [ ] **Step 5: Build the topic and run its tests**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+V=$M/.worktrees/validation-forwarding
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cmake -S "$V" -B "$S/vf" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$S/vf.cfg" 2>&1 && echo cfg=ok
+cmake --build "$S/vf" --target test_startup_failures > "$S/vf.build" 2>&1; echo "build=$?"
+grep -c 'warning:' "$S/vf.build"
+ctest --test-dir "$S/vf" -R '^test_startup_failures' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed'
+```
+
+Expected: `cfg=ok`, `build=0`, `0`, a `Passed` line for `test_startup_failures_validation_forwarding` and one for `test_startup_failures`, then `100% tests passed, 0 tests failed out of 2`. The test numbers can differ. Task 2 measured the same two results at `9258102`. A failure here means that the move broke the topic: stop and report.
+
+- [ ] **Step 6: Commit the moved test lines on `validation-forwarding`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+V=$M/.worktrees/validation-forwarding
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cat > "$S/vf-tests.msg" <<'EOF'
+test(validation): place the forwarding cases away from the lines of device-lost (nga-col.59.10)
+
+device-lost and this topic added their lines at the same three places of
+the startup failure test: after the registration of test_startup_failures
+in tests/CMakeLists.txt, after optional_capabilities, and as the first
+line of main(). Their merge into integration conflicted there, and a
+resolution that exists only on integration is lost at the next sync
+(nga-col.33). This topic now registers its test before
+test_startup_failures, places validation_disabled and
+validation_forwarding_case before optional_capabilities, and reads
+--validation-forwarding in main() after the error callback is set. An
+unchanged line now separates each place from the lines of device-lost,
+and both topics merge with no conflict. No behavior changes:
+validation_forwarding_case sets the same error callback itself.
+
+EOF
+cat "$S/attribution" >> "$S/vf-tests.msg"
+git -C "$V" add tests/CMakeLists.txt tests/startup_failures_test.cpp
+git -C "$V" commit -q --cleanup=whitespace -F "$S/vf-tests.msg"
+git -C "$V" log -1 --format=%s
+git -C "$V" rev-parse 'HEAD^{tree}'
+git -C "$V" status --porcelain
+```
+
+Expected: the subject `test(validation): place the forwarding cases away from the lines of device-lost (nga-col.59.10)`, the tree `617255315cbd3890ea4383d21ba2901e02bc5175`, and no status line. Another tree means that the edit differs from the trial: stop and report.
+
+- [ ] **Step 7: Give the validation sentences a paragraph of their own, and commit**
+
+Edit `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/validation-forwarding/docs/vulkan-support.md` with the Edit tool.
+
+old_string:
+
+```
+Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+`DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
+```
+
+new_string:
+
+```
+Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+
+`DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
+```
+
+Then commit:
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+V=$M/.worktrees/validation-forwarding
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cat > "$S/vf-docs.msg" <<'EOF'
+docs(validation): give the validation flag a paragraph of its own (nga-col.59.10)
+
+debug-utils rewrites the line "Debug builds enable VK_EXT_debug_utils and
+the Khronos validation layer when available.", and the two sentences of
+this topic sat right below it, so the merge of both topics into
+integration conflicted. The sentences are now a paragraph of their own,
+one blank line below, and they read the same after the debug-utils text.
+
+EOF
+cat "$S/attribution" >> "$S/vf-docs.msg"
+git -C "$V" add docs/vulkan-support.md
+git -C "$V" commit -q --cleanup=whitespace -F "$S/vf-docs.msg"
+git -C "$V" log -1 --format=%s
+git -C "$V" diff --stat HEAD~1 HEAD
+git -C "$V" rev-parse 'HEAD^{tree}'
+git -C "$V" status --porcelain
+git -C "$M" rev-list --count petafab..validation-forwarding
+```
+
+Expected: the subject `docs(validation): give the validation flag a paragraph of its own (nga-col.59.10)`, `1 file changed, 1 insertion(+)`, the tree `33d71b6d7c667bf328382b2a5f8187307a7bdb4e`, no status line, and `4` (before: `2`).
+
+- [ ] **Step 8: Check that no pair conflicts**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+python3 "$S/pairs.py" "$M"
+```
+
+Before (step 3): two `CONFLICT` lines and `pairs=45 conflicts=2`. After: only `pairs=45 conflicts=0`.
+
+- [ ] **Step 9: Trial the merge sequence in a scratch worktree**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+git -c rerere.enabled=false worktree add -q --detach "$S/trial" petafab
+for t in device-lost validation-forwarding linux-wsi pr/16-fixes clang-warnings debug-utils surface-formats calibrated-timestamps \
+         feature/nga-col.57-fragment-barycentric imgui-backend; do
+    git -c rerere.enabled=false -C "$S/trial" merge --no-ff -q -m trial "$t" > "$S/trial-merge.log" 2>&1; r=$?
+    echo "$t $r"
+    test $r -eq 0 || break
+done
+git -C "$S/trial" rev-parse 'HEAD^{tree}'
+git -C "$S/trial" status --porcelain
+git worktree remove --force "$S/trial"
+```
+
+Expected: ten lines `<topic> 0` in the order above, the tree `6b7c932207c5f9627d9cb2d15f3e446ef35f8b16`, and no status line. A line that ends in `1` names the topic whose merge conflicts: read `$S/trial-merge.log`, then stop and report. The worktree is removed either way.
+
+- [ ] **Step 10: Check the drops of Tasks 8 and 9, and write the commit messages**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+for i in 8 9; do bd show nga-col.59.$i --json | python3 -c '
+import json, re, sys
+d = json.load(sys.stdin)
+d = d[0] if isinstance(d, list) else d
+print(d["id"], "no-drops=" + str("No drops." in d["notes"]))
+for sentence in re.split(r"(?<=[.;]) ", d["notes"]):
+    if "drop" in sentence.lower():
+        print("  " + sentence.strip())
+'; done
+cat > "$S/messages.py" <<'PYEOF'
+#!/usr/bin/env python3
+"""Write the commit messages of the integration rebuild (nga-col.59.10) into <scratch>/msg/."""
+import pathlib
+import subprocess
+import sys
+
+scratch, main_checkout = pathlib.Path(sys.argv[1]), sys.argv[2]
+attribution = (scratch / "attribution").read_text().strip()
+assert attribution.startswith("Co-Authored-By: ") and "\nClaude-Session: " in attribution, "attribution file is malformed"
+
+
+def git(*args):
+    return subprocess.run(["git", "-C", main_checkout, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def count(rev_range):
+    return int(git("rev-list", "--count", rev_range))
+
+
+EXPECTED = {
+    "petafab..device-lost": 3,
+    "petafab..validation-forwarding": 4,
+    "petafab..linux-wsi": 2,
+    "petafab..pr/16-fixes": 8,
+    "petafab..clang-warnings": 1,
+    "petafab..debug-utils": 4,
+    "petafab..surface-formats": 3,
+    "petafab..calibrated-timestamps": 5,
+    "calibrated-timestamps..feature/nga-col.57-fragment-barycentric": 1,
+    "petafab..imgui-backend": 38,
+}
+for rev_range, expected in EXPECTED.items():
+    actual = count(rev_range)
+    assert actual == expected, "%s has %d commits, the plan expects %d: report the drift" % (rev_range, actual, expected)
+assert git("rev-parse", "--short=7", "petafab") == "ee7545d", "petafab moved"
+
+placement_test = git("rev-parse", "--short=7", "validation-forwarding~1")
+placement_docs = git("rev-parse", "--short=7", "validation-forwarding")
+assert git("log", "-1", "--format=%s", placement_test).startswith("test(validation): place the forwarding cases away from the lines of device-lost")
+assert git("log", "-1", "--format=%s", placement_docs).startswith("docs(validation): give the validation flag a paragraph of its own")
+calibrated = " ".join(git("log", "--reverse", "--format=%h", "--abbrev=7", "petafab..calibrated-timestamps").split())
+barycentric = git("rev-parse", "--short=7", "feature/nga-col.57-fragment-barycentric")
+
+REBUILD = "Rebuild of integration on petafab ee7545d (nga-col.59)."
+MESSAGES = {
+    "01-device-lost": f"""merge: device-lost into integration (nga-col.59.10)
+
+{REBUILD}
+device-lost was replayed onto petafab in nga-col.59.4: 6a4c0e3
+(c8d5568) and fdf8ad0 (06209e8). Dropped commits: none (bd notes of
+nga-col.59.4).
+
+The topic presentation-device-lost left the queue and folds into
+ed47dbf: its cases 4097c8a, ad10ced and ce23312 lose the device at the
+present fences in the window test test_device_lost_present, on upstream's
+test window. Its headless cases are retired: they needed the
+create_surface callback, and they skipped on this machine. Its merge
+2bcf31e is not carried.
+""",
+    "02-validation-forwarding": f"""merge: validation-forwarding into integration (nga-col.59.10)
+
+{REBUILD}
+validation-forwarding is a new topic from petafab (nga-col.59.2).
+4e8851a and 9258102 port the validation forwarding of the old linux-wsi
+commits 1fb885a and bbe7ed7, and the validation cases of 3078512:
+DeviceDesc::validation, and each validation warning or error reaches the
+error callback as a nonfatal report. It was not replayed, so it dropped
+no commit.
+
+Conflict with device-lost in tests/CMakeLists.txt and
+tests/startup_failures_test.cpp. Both topics added their lines at the
+same three places: after the registration of test_startup_failures,
+after optional_capabilities, and as the first line of main().
+validation-forwarding holds the resolution in {placement_test}: it registers its
+test before test_startup_failures, places its two cases before
+optional_capabilities, and reads its argument in main() after the error
+callback is set. The merge is clean, and no resolution exists only on
+integration (nga-col.33).
+""",
+    "03-linux-wsi": f"""merge: linux-wsi into integration (nga-col.59.10)
+
+{REBUILD}
+linux-wsi is a fresh topic from petafab (nga-col.59.3). 45d9ce3
+takes the UINT_MAX test of swapchain_surface_configuration_changed from
+currentExtent again (nga-col.50), and 1d34f60 adds the window test
+test_zero_extent (nga-col.28). The 12 commits of the old topic,
+pre-wsi-sync/linux-wsi bfdbad3, are not replayed: upstream's LinuxWindow
+replaces the WSI callbacks, and the validation forwarding moved to
+validation-forwarding. The CLAUDE.md commit of this rebuild lists each
+of them with its reason.
+""",
+    "04-pr-16-fixes": f"""merge: pr/16-fixes into integration (nga-col.59.10)
+
+{REBUILD}
+pr/16-fixes was replayed onto petafab in nga-col.59.5. Dropped
+commits: none (bd notes of nga-col.59.5). Adapted, not dropped: 39640f1
+(04ca85d) and 0bdb765 (674857d) keep petafab's storage_root16 next to the
+fields of the topic.
+
+The topic presentation-pr/16 left the queue and folds into cd581f1 and
+55b1ddd: its cases 18a1a40 and 12ce343 present with only the EXT
+swapchain_maintenance1 name in the window test
+test_swapchain_maintenance_ext, on upstream's test window. Their check
+that drawable_extent is asked only when the surface has no fixed extent
+is retired with the callback. Its merge 4cb96f2 is not carried.
+""",
+    "05-clang-warnings": f"""merge: clang-warnings into integration (nga-col.59.10)
+
+{REBUILD}
+clang-warnings was replayed onto petafab in nga-col.59.6:
+2f4d3e3 (dce2070). Dropped commits (bd notes of nga-col.59.6):
+- dd45bd1: petafab f45c288 already writes the queue mask as
+  ~VkQueueFlags(...), and petafab has no -Wsign-conversion warning in
+  Release.
+- fcf16d1: petafab f45c288 marks max_instance_layers and
+  has_valid_texture_usage_bits [[maybe_unused]]. The #if !NDEBUG approach
+  of the commit conflicts with it, and the adaptation rule keeps
+  petafab's.
+""",
+    "06-debug-utils": f"""merge: debug-utils into integration (nga-col.59.10)
+
+{REBUILD}
+debug-utils was replayed onto petafab in nga-col.59.6: d33675e,
+75a36e0, 3448ffd and 9311d94, with no change of a patch line. Dropped
+commits: none (bd notes of nga-col.59.6).
+
+Conflict with validation-forwarding in docs/vulkan-support.md.
+debug-utils rewrites the line "Debug builds enable VK_EXT_debug_utils and
+the Khronos validation layer when available.", and validation-forwarding
+added its two sentences right below that line. validation-forwarding
+holds the resolution in {placement_docs}: its sentences are a paragraph of their
+own, one blank line below. The merge is clean.
+""",
+    "07-surface-formats": f"""merge: surface-formats into integration (nga-col.59.10)
+
+{REBUILD}
+surface-formats was replayed onto petafab in nga-col.59.7:
+fe6ed80 (d51bf6c), 980b039 (1b8c1b5) and 2d8edc9 (347f981). Dropped
+commits: none (bd notes of nga-col.59.7). Adapted, not dropped: 2d8edc9
+keeps petafab's max_surface_formats of 256, adds
+max_surface_format_queries, and its capacity case asks for
+max_surface_formats + 1 formats. fe6ed80 and 980b039 alone fail that one
+case of test_startup_failures. The tip passes it.
+""",
+    "08-calibrated-timestamps": f"""merge: calibrated-timestamps into integration (nga-col.59.10)
+
+{REBUILD}
+calibrated-timestamps was replayed onto petafab in nga-col.59.8:
+{calibrated}. Dropped commits: none (bd notes of nga-col.59.8).
+The replays of 285e718, cf6d7d7 and b4a2007 each stopped at one block in
+create_device, because petafab f45c288 removed the #if defined(_WIN32)
+above if (presentation): each resolution drops that #if. The topic keeps
+its own VK_KHR_calibrated_timestamps line, which now repeats the name
+that the presentation block of petafab enables on Linux with relative
+present. The Metal part was adapted by reading and not compiled.
+""",
+    "09-fragment-barycentric": f"""merge: feature/nga-col.57-fragment-barycentric into integration (nga-col.59.10)
+
+{REBUILD}
+feature/nga-col.57-fragment-barycentric was replayed onto the
+replayed calibrated-timestamps in nga-col.59.8: {barycentric} (7c85204). Dropped
+commits: none (bd notes of nga-col.59.8). The replay kept both sides of
+one block in tests/CMakeLists.txt (petafab's test_root_storage16 and
+test_fragment_barycentric) and of one block in test_vkCreateDevice of
+tests/startup_failures_test.cpp (petafab's enabled_uniform_buffer16
+reset first).
+""",
+    "10-imgui-backend": f"""merge: imgui-backend into integration (nga-col.59.10)
+
+{REBUILD}
+imgui-backend was replayed onto petafab in nga-col.59.9: 31
+commits, with changed context lines only in c9af529. Dropped commits:
+none (bd notes of nga-col.59.9).
+
+The topic presentation-imgui left the queue and folds into imgui-backend:
+its own commits b0cd1f0, 013a7fc, e1f4751, 1e2fdd0 and fc31545 replay as
+65fc9c8, e8ca5a6, 20cd144, 921589d and ca14bf0, and its merge commits are
+not carried. 64cbaa6 fills one LinuxWindow from the SDL3 window
+properties in place of the WSI callbacks, and f844488 adds the window
+size panel of the owner check. The count of NoGraphicsAPI validation:
+messages and its exit status are dropped: the count needed the
+forwarding, and the device prints each validation message to stderr.
+""",
+    "11-carry-claude-md": """docs: carry CLAUDE.md over from pins/integration-4afbe3f (nga-col.59.10)
+
+petafab holds no CLAUDE.md. This commit carries the file of the old
+integration unchanged, so that the next commit shows the edits of this
+sync alone.
+""",
+    "12-claude-md": """docs: base the queue on petafab ee7545d and retire the joint topics (nga-col.59.10)
+
+petafab ee7545d presents on Linux through upstream's LinuxWindow
+(nga-col.59). The queue gains validation-forwarding, and linux-wsi starts
+again from petafab with the nga-col.50 fix and test_zero_extent. The
+replay order is device-lost, validation-forwarding, linux-wsi,
+pr/16-fixes, clang-warnings, debug-utils, surface-formats,
+calibrated-timestamps, feature/nga-col.57-fragment-barycentric,
+imgui-backend. The gate runs under Wayland, needs a Passed line of
+test_presentation and of each fork window test, runs the fork window
+tests in Release too, fails a ctest call that selects no test, and
+expects no FAILED: line in the examples build. Sync step 4 says how the
+later topic of a pair holds a conflict between two topics. The rerere
+joints of linux-wsi, device-lost and presentation-device-lost are gone,
+and so is the nga-col.33 joint in main() of
+tests/startup_failures_test.cpp: no merge of this rebuild conflicts.
+
+Topics that left the queue:
+- upstream-test-fixes: petafab ee7545d holds both fixes. 8807a01
+  (nga-col.45): petafab sets specVersion = 1 on the stub extensions
+  itself. cf3b931 (nga-col.46): petafab sets
+  CMAKE_LINK_DEPENDS_USE_LINKER FALSE in the install fixture itself.
+- presentation-device-lost: its cases fold into device-lost ed47dbf
+  (test_device_lost_present), and its headless cases are retired. Its
+  merge 2bcf31e is not carried.
+- presentation-pr/16: its cases fold into pr/16-fixes cd581f1 and
+  55b1ddd (test_swapchain_maintenance_ext). Its merge 4cb96f2 is not
+  carried.
+- presentation-imgui: its five commits fold into imgui-backend, adapted
+  to LinuxWindow by 64cbaa6. Its merge commits are not carried.
+
+Commits of the old linux-wsi (pre-wsi-sync/linux-wsi bfdbad3):
+- 1228cf7 Linux WSI callbacks and surface extent: retired, upstream's
+  LinuxWindow replaces them.
+- 1fb885a, bbe7ed7 validation forwarding: moved to validation-forwarding.
+- 1a9bff5, 4cf4f08 the missing create_surface report and its test:
+  retired, the callback no longer exists.
+- 1762221 Win32 surface extension name as a string: retired, the check
+  for callback_surface that it changed no longer exists.
+- ec88fe9 instance extension names once (nga-col.11): retired, no
+  application extension list is left.
+- 171c7a2 Wayland resize in acquire (nga-col.22): retired, upstream
+  compares window->extent in acquire.
+- 3078512, 100f706 presentation tests: the validation cases moved to
+  validation-forwarding, and upstream's test_presentation covers the
+  presentation cases.
+- 717763f docs of the callbacks (nga-col.27): retired, upstream's docs
+  describe Linux presentation.
+- bfdbad3 zero-extent test (nga-col.28): ported as 1d34f60.
+""",
+}
+
+out = scratch / "msg"
+out.mkdir(exist_ok=True)
+for name, body in MESSAGES.items():
+    (out / name).write_text(body + "\n" + attribution + "\n")
+print("messages: %d" % len(MESSAGES))
+PYEOF
+python3 "$S/messages.py" "$S" "$M"
+ls "$S/msg"
+```
+
+Expected: `nga-col.59.8 no-drops=True` and `nga-col.59.9 no-drops=True`, each followed by the one sentence `No drops.`. Then `messages: 12` and the twelve names `01-device-lost` to `12-claude-md`. Messages 08, 09 and 10 say "Dropped commits: none". When a notes line names a dropped commit, or the script stops on an `AssertionError`, a topic changed after its task: stop and report. Do not edit a message by hand.
+
+The drops of Tasks 1 to 7 are copied into messages 01 to 07 and 12 from the bd notes of nga-col.59.1 to nga-col.59.7: `8807a01` and `cf3b931` (Task 1), the 12 retired `linux-wsi` commits (Task 3), the folds of the three joint topics (Tasks 4, 5 and 9), `dd45bd1` and `fcf16d1` (Task 6). Task 7 dropped none.
+
+- [ ] **Step 11: Rebuild `integration` from `petafab`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+git status --porcelain
+git switch -q -C integration petafab
+git rev-parse --short=7 HEAD
+for entry in 01-device-lost:device-lost 02-validation-forwarding:validation-forwarding 03-linux-wsi:linux-wsi 04-pr-16-fixes:pr/16-fixes \
+             05-clang-warnings:clang-warnings 06-debug-utils:debug-utils 07-surface-formats:surface-formats \
+             08-calibrated-timestamps:calibrated-timestamps 09-fragment-barycentric:feature/nga-col.57-fragment-barycentric 10-imgui-backend:imgui-backend; do
+    msg=${entry%%:*}
+    topic=${entry#*:}
+    if ! git merge --no-ff --cleanup=whitespace -F "$S/msg/$msg" "$topic" > "$S/merge-$msg.log" 2>&1; then
+        echo "CONFLICT: $topic"
+        cat "$S/merge-$msg.log"
+        break
+    fi
+    echo "$topic rerere=[$(git rerere status)]"
+done
+git status --porcelain
+```
+
+Expected: no status line, then `ee7545d`, then ten lines from `device-lost rerere=[]` to `imgui-backend rerere=[]` in the order above, and no status line. On a `CONFLICT:` line, run `git merge --abort`, leave `integration` where it is, and stop and report the topic and the log. Never resolve a conflict on `integration` (nga-col.33, Global Constraints).
+
+- [ ] **Step 12: Check the merged `integration`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+cd "$M"
+git rev-parse 'HEAD^{tree}'
+git log --first-parent --reverse --format=%s petafab..integration
+git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
+git merge-base --is-ancestor petafab integration; echo "anc=$?"
+for c in $(git rev-list --first-parent --merges --reverse petafab..integration); do
+    test "$(git merge-tree --write-tree "$c^1" "$c^2" | head -1)" = "$(git rev-parse "$c^{tree}")" && echo same || echo "DIFF $(git log -1 --format=%s "$c")"
+done | sort | uniq -c
+git diff petafab integration -- include/ | grep -cE 'create_surface|drawable_extent\)\(|wsi_user|instance_extensions =|instance_extension_count'
+```
+
+Expected:
+- the tree `6b7c932207c5f9627d9cb2d15f3e446ef35f8b16`, as in step 9.
+- ten subjects, `merge: device-lost into integration (nga-col.59.10)` to `merge: imgui-backend into integration (nga-col.59.10)`, in the order of the acceptance criteria.
+- no line from the branch check, then `anc=0` (step 1: `anc=1`).
+- `10 same`. On the old `integration` the same loop over `0e1ef38..pins/integration-4afbe3f` prints `3 DIFF` lines and `10 same`. `same` means that git alone made the tree of the merge, so no rerere or hand resolution exists on `integration`, and the nga-col.33 joint is gone.
+- `0`. Before: `git diff 0e1ef38 pins/integration-4afbe3f -- include/` with the same `grep` prints `6`.
+
+- [ ] **Step 13: Carry `CLAUDE.md` over from the old `integration`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+git show 'pins/integration-4afbe3f:CLAUDE.md' > CLAUDE.md
+git add CLAUDE.md
+git commit -q --cleanup=whitespace -F "$S/msg/11-carry-claude-md"
+git diff pins/integration-4afbe3f HEAD -- CLAUDE.md | wc -l
+git log -1 --format=%s
+git status --porcelain
+```
+
+Expected: `0`, the subject `docs: carry CLAUDE.md over from pins/integration-4afbe3f (nga-col.59.10)`, and no status line. `petafab` holds no `CLAUDE.md`, so the next commit shows the edits of this sync alone.
+
+- [ ] **Step 14: Edit `CLAUDE.md`**
+
+````bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+cat > "$S/claude_md.py" <<'PYEOF'
+#!/usr/bin/env python3
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+
+EDITS = [
+    (
+        "| `petafab` | Mirror of `upstream/petafab`. Base of the queue. | Fast-forward only. No fork commits. |\n"
+        "| `upstream-test-fixes` | Fixes of upstream tests that fail on `petafab` (nga-col.45), and of `test_shader_install` under the linker dependency file of CMake (nga-col.46) | Replay its commits onto `petafab`. Drop a commit that upstream has fixed in the meantime. |\n"
+        "| `linux-wsi` | Linux WSI callbacks, validation forwarding | Replay its code commits onto `petafab`. |\n"
+        "| `device-lost` | Lost-device reports from submit and the waits | Replay its commits onto `petafab`. |\n"
+        "| `presentation-device-lost` | Tests that need both `linux-wsi` and `device-lost` | Recreate by merging those two replayed topics, then replay its own commits. |\n"
+        "| `pr/16-device-diagnostics` | Upstream PR #16, frozen at `a48f70e` | Does not move. Not a queue entry. Moves only when the owner takes a newer PR head. |\n"
+        "| `pr/16-fixes` | The PR #16 carry and the local fixes to it | Replay the PR's code commits and the local fixes onto `petafab`. The frozen branch is not an ancestor of the result. |\n"
+        "| `presentation-pr/16` | Tests that need both `linux-wsi` and `pr/16-fixes` | Recreate by merging those two replayed topics, then replay its own commits. |\n",
+        "| `petafab` | Mirror of `upstream/petafab`, at `ee7545d` or newer: Linux presents through upstream's `LinuxWindow`. Base of the queue. | Fast-forward only. No fork commits. |\n"
+        "| `device-lost` | Lost-device reports from submit, the waits and the present fences, with the window test `test_device_lost_present` | Replay its commits onto `petafab`. |\n"
+        "| `validation-forwarding` | `DeviceDesc::validation`, and validation messages forwarded to the error callback | Replay its commits onto `petafab`. |\n"
+        "| `linux-wsi` | The nga-col.50 fix in the swapchain code, and the zero-extent window test `test_zero_extent` on `LinuxWindow` (nga-col.28) | Replay its commits onto `petafab`. |\n"
+        "| `pr/16-device-diagnostics` | Upstream PR #16, frozen at `a48f70e` | Does not move. Not a queue entry. Moves only when the owner takes a newer PR head. |\n"
+        "| `pr/16-fixes` | The PR #16 carry and the local fixes to it, with the window test `test_swapchain_maintenance_ext` | Replay the PR's code commits and the local fixes onto `petafab`. The frozen branch is not an ancestor of the result. |\n",
+    ),
+    (
+        "| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only (nga-col.16) | Replay its commits onto `petafab`. |\n"
+        "| `presentation-imgui` | The SDL3 ImGui example, which needs both `linux-wsi` and `imgui-backend` (nga-col.16) | Recreate by merging those two replayed topics, then replay its own commits. |\n",
+        "| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only, and the SDL3 ImGui example on a `LinuxWindow` (nga-col.16) | Replay its commits onto `petafab`. |\n",
+    ),
+    (
+        "Run after each merge into `integration` and at every sync, from the root of\n"
+        "this checkout:\n"
+        "\n"
+        "```bash\n"
+        "B=$(mktemp -d /tmp/nga-gate.XXXX)\n"
+        "F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ \"-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi\")\n"
+        "cmake -S . -B \"$B/suite\" \"${F[@]}\" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > \"$B/suite.cfg\" 2>&1 \\\n"
+        "  && cmake --build \"$B/suite\" > \"$B/suite.build\" 2>&1 \\\n"
+        "  && timeout -k 5 540 ctest --test-dir \"$B/suite\" --timeout 120 > \"$B/suite.ctest\" 2>&1; echo \"suite=$?\"\n"
+        "cmake -S . -B \"$B/rel\" \"${F[@]}\" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > \"$B/rel.cfg\" 2>&1 \\\n"
+        "  && cmake --build \"$B/rel\" --target test_startup_failures test_debug_utils > \"$B/rel.build\" 2>&1 \\\n"
+        "  && timeout -k 5 300 ctest --test-dir \"$B/rel\" -R '^test_(startup_failures|debug_utils)' --timeout 120 > \"$B/rel.ctest\" 2>&1; echo \"release=$?\"\n"
+        "cmake -S . -B \"$B/ex\" \"${F[@]}\" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > \"$B/ex.cfg\" 2>&1\n"
+        "cmake --build \"$B/ex\" -- -k 0 > \"$B/ex.build\" 2>&1; grep '^FAILED:' \"$B/ex.build\"\n"
+        "grep -E 'tests passed|Failed|\\*\\*\\*' \"$B/suite.ctest\" \"$B/rel.ctest\"\n"
+        "tmp-rm \"$B\"\n"
+        "```\n"
+        "\n"
+        "The gate passes when `suite=0`, `release=0`, and the only `FAILED:` line\n"
+        "names `example_window_win32.cpp.o`. The examples use a Win32 window on every\n"
+        "platform except Apple, so on Linux only that file fails, and every other\n"
+        "example source still compiles. Any other `FAILED:` line fails the gate. On\n"
+        "Linux a missing `FAILED:` line also fails the gate: it means that the\n"
+        "examples step did not build at all.\n",
+        "Run after each merge into `integration` and at every sync, from the root of\n"
+        "this checkout, in a session with `WAYLAND_DISPLAY` set:\n"
+        "\n"
+        "```bash\n"
+        "test -n \"$WAYLAND_DISPLAY\" || echo \"NO WAYLAND_DISPLAY: the window tests skip, and the gate fails\"\n"
+        "B=$(mktemp -d /tmp/nga-gate.XXXX)\n"
+        "F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ \"-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi\")\n"
+        "W=(test_zero_extent test_device_lost_present test_swapchain_maintenance_ext)\n"
+        "R=(test_startup_failures test_debug_utils \"${W[@]}\")\n"
+        "cmake -S . -B \"$B/suite\" \"${F[@]}\" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > \"$B/suite.cfg\" 2>&1 \\\n"
+        "  && cmake --build \"$B/suite\" > \"$B/suite.build\" 2>&1 \\\n"
+        "  && timeout -k 5 540 ctest --test-dir \"$B/suite\" --timeout 120 --no-tests=error > \"$B/suite.ctest\" 2>&1; echo \"suite=$?\"\n"
+        "cmake -S . -B \"$B/rel\" \"${F[@]}\" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > \"$B/rel.cfg\" 2>&1 \\\n"
+        "  && cmake --build \"$B/rel\" --target \"${R[@]}\" > \"$B/rel.build\" 2>&1 \\\n"
+        "  && timeout -k 5 300 ctest --test-dir \"$B/rel\" -R \"^($(IFS='|'; echo \"${R[*]}\"))\" --timeout 120 --no-tests=error > \"$B/rel.ctest\" 2>&1; echo \"release=$?\"\n"
+        "cmake -S . -B \"$B/ex\" \"${F[@]}\" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > \"$B/ex.cfg\" 2>&1\n"
+        "cmake --build \"$B/ex\" -- -k 0 > \"$B/ex.build\" 2>&1; echo \"examples=$?\"; grep '^FAILED:' \"$B/ex.build\"\n"
+        "echo \"example executables: $(find \"$B/ex/examples\" -type f -perm -u+x -name 'example_*' | wc -l)\"\n"
+        "for t in test_presentation \"${W[@]}\"; do grep -Eq \"Test +#[0-9]+: $t \\.+ +Passed\" \"$B/suite.ctest\" || echo \"MISSING: $t in the suite\"; done\n"
+        "for t in \"${R[@]}\"; do grep -Eq \"Test +#[0-9]+: $t \\.+ +Passed\" \"$B/rel.ctest\" || echo \"MISSING: $t in Release\"; done\n"
+        "grep -E 'tests passed|Failed|\\*\\*\\*' \"$B/suite.ctest\" \"$B/rel.ctest\"\n"
+        "tmp-rm \"$B\"\n"
+        "```\n"
+        "\n"
+        "The gate passes when `suite=0`, `release=0` and `examples=0`, with no\n"
+        "`FAILED:` line, at least one example executable, and no `MISSING:` line.\n"
+        "`W` names the window tests of the fork, and a topic that adds one adds its\n"
+        "name there. A window test that skips prints no `Passed` line, so it fails\n"
+        "the gate: `test_zero_extent` runs on Wayland only, and the window tests\n"
+        "exist only when the configure finds Xlib, or wayland-client with\n"
+        "wayland-scanner and wayland-protocols (`cmake/NoGraphicsAPILinuxWindow.cmake`).\n"
+        "Without them, `NoGraphicsAPI_linux_window` and every window test vanish with\n"
+        "no error. `--no-tests=error` fails a `ctest` call that selects no test. The\n"
+        "examples build on Linux with `example_window_linux.cpp`, so no example\n"
+        "source fails.\n",
+    ),
+    (
+        "first build has no `CMAKE_BUILD_TYPE`. `test_debug_utils` runs there too,\n"
+        "because `VK_EXT_debug_utils` must stay on in builds with `NDEBUG`.\n",
+        "first build has no `CMAKE_BUILD_TYPE`, so the window tests of `W` run there\n"
+        "too. `test_debug_utils` runs there, because `VK_EXT_debug_utils` must stay\n"
+        "on in builds with `NDEBUG`.\n",
+    ),
+    (
+        "3. Replay the queue onto the new `petafab`, in this order: `upstream-test-fixes`, `device-lost`,\n"
+        "   `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`, then recreate\n"
+        "   `presentation-device-lost`, `presentation-pr/16` and `presentation-imgui`. Replay code commits. Drop a commit whose tree change\n",
+        "3. Replay the queue onto the new `petafab`, in this order: `device-lost`,\n"
+        "   `validation-forwarding`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`,\n"
+        "   `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`. Replay code commits. Drop a commit whose tree change\n",
+    ),
+    (
+        "4. Replace `integration` with the new `petafab`. Merge the queue branches with\n"
+        "   `--no-ff` in the same order. Run the gate.\n"
+        "   This clone has `rerere.enabled`, and `gc.rerereResolved` is 3650 days. git\n"
+        "   replays a recorded resolution of a joint between two topics. The merge of\n"
+        "   `linux-wsi` conflicts with `device-lost` and takes the resolution of the\n"
+        "   merge in `presentation-device-lost`. The merge of\n"
+        "   `presentation-device-lost` conflicts in the lines that its own commits\n"
+        "   change. Its result equals `git merge-tree --merge-base=<the topic's merge\n"
+        "   of device-lost into linux-wsi> HEAD presentation-device-lost`. Do not take\n"
+        "   the topic side with `--theirs`: that drops a line that another topic on\n"
+        "   `integration` changed in the same block. `main()` of\n"
+        "   `tests/startup_failures_test.cpp` from ffe55ac is a joint that no single\n"
+        "   topic holds (nga-col.33). After each merge,\n"
+        "   `git rerere status` must print nothing. Check the replayed file against the\n"
+        "   merge message of the previous joint before the commit. The `rr-cache` is\n"
+        "   local to this clone and has no backup. When it is lost, the merge message\n"
+        "   holds the resolution.\n",
+        "4. Replace `integration` with the new `petafab`. Merge the queue branches with\n"
+        "   `--no-ff` in the same order. Run the gate.\n"
+        "   No topic holds the code of another, apart from the branch that is cut from\n"
+        "   a topic, so two topics can conflict only in the merge into `integration`.\n"
+        "   Before the merges, run `git merge-tree --write-tree --name-only <a> <b>` for\n"
+        "   each pair of topics: it exits 1 on a conflict and names the files. Resolve\n"
+        "   such a conflict on the later topic of the pair, in its worktree: a commit\n"
+        "   there moves its lines away from the lines of the earlier topic, as\n"
+        "   `validation-forwarding` does for `device-lost` and `debug-utils`. When the\n"
+        "   two changes cannot be moved apart, cut the later topic from the earlier one,\n"
+        "   as `feature/nga-col.57-fragment-barycentric` is cut from\n"
+        "   `calibrated-timestamps`. Each merge message names each such conflict, the\n"
+        "   commit that holds its resolution and the reason. A merge into `integration`\n"
+        "   that still conflicts is aborted with `git merge --abort`, never resolved\n"
+        "   there (nga-col.33).\n"
+        "   This clone has `rerere.enabled`, and `gc.rerereResolved` is 3650 days. git\n"
+        "   replays a recorded resolution of an earlier replay. Check each file that\n"
+        "   rerere resolved against `git diff petafab -- <file>` before the commit. A\n"
+        "   resolution that brings back an API that `petafab` removed is wrong: run\n"
+        "   `git rerere forget <file>` and resolve by hand. After each merge and each\n"
+        "   replayed commit, `git rerere status` must print nothing.\n",
+    ),
+]
+
+for old, new in EDITS:
+    assert text.count(old) == 1, ("old text not found exactly once", old[:80], text.count(old))
+    text = text.replace(old, new)
+path.write_text(text)
+print("CLAUDE.md: %d edits" % len(EDITS))
+PYEOF
+python3 "$S/claude_md.py" CLAUDE.md
+for p in '^| `presentation-' '^| `upstream-test-fixes`' '^| `validation-forwarding`' 'ffe55ac' 'presentation-' '--no-tests=error' 'example_window_win32' 'ee7545d' 'MISSING:'; do
+    printf '%s before=%s after=%s\n' "$p" "$(git show HEAD:CLAUDE.md | grep -c -- "$p")" "$(grep -c -- "$p" CLAUDE.md)"
+done
+git diff --stat
+````
+
+Expected: `CLAUDE.md: 6 edits`, then:
+
+```
+^| `presentation- before=3 after=0
+^| `upstream-test-fixes` before=1 after=0
+^| `validation-forwarding` before=0 after=1
+ffe55ac before=1 after=0
+presentation- before=7 after=0
+--no-tests=error before=0 after=3
+example_window_win32 before=1 after=0
+ee7545d before=0 after=1
+MISSING: before=0 after=3
+```
+
+and `1 file changed, 52 insertions(+), 39 deletions(-)`. An `AssertionError` names an old text that `CLAUDE.md` no longer holds: stop and report.
+
+The script makes these changes. The `petafab` row names `ee7545d` as the base. The rows `validation-forwarding` and the new `linux-wsi` replace `upstream-test-fixes`, the old `linux-wsi` and the three `presentation-*` rows. The rows of `device-lost`, `pr/16-fixes` and `imgui-backend` name what they took from the joint topics. The gate of spec section "Gate change" replaces the old one. Sync step 3 has the new replay order. Sync step 4 says how the later topic of a pair holds a conflict between two topics, with `validation-forwarding` as the example. It loses the rerere text of the `linux-wsi` × `device-lost` joint, of the `presentation-device-lost` merge and of the nga-col.33 joint from `ffe55ac`, because step 12 proved that no joint is left.
+
+- [ ] **Step 15: Commit `CLAUDE.md`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+git add CLAUDE.md
+git commit -q --cleanup=whitespace -F "$S/msg/12-claude-md"
+git log --first-parent --format=%s -2
+git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
+git rev-list --first-parent --count petafab..integration
+git status --porcelain
+```
+
+Expected: `docs: base the queue on petafab ee7545d and retire the joint topics (nga-col.59.10)` and the subject of step 13, no line from the branch check, `12`, and no status line.
+
+- [ ] **Step 16: Run the gate from the committed `CLAUDE.md`**
+
+The gate runs from the text that step 15 committed, so this step also tests that text. `gate.py` adds the offline imgui source of the Global Constraints to `F`. Give the Bash call a 600000 ms timeout. The trial ran it in 41 s.
+
+````bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+cat > "$S/gate.py" <<'PYEOF'
+#!/usr/bin/env python3
+import pathlib
+import sys
+
+claude_md, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+text = claude_md.read_text()
+section = text[text.index("\n## Gate\n"):text.index("\n## When a check fails\n")]
+block = section[section.index("```bash\n") + len("```bash\n"):]
+block = block[:block.index("```\n")]
+flags = 'F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")\n'
+assert block.count(flags) == 1, "the F line of the gate changed"
+block = block.replace(flags, flags[:-2] + " -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src)\n")
+out.write_text(block)
+print("gate: %d lines" % block.count("\n"))
+PYEOF
+python3 "$S/gate.py" CLAUDE.md "$S/gate.sh"
+bash "$S/gate.sh" > "$S/gate.out" 2>&1
+cat "$S/gate.out"
+````
+
+Expected: `gate: 18 lines`, then:
+
+```
+suite=0
+release=0
+examples=0
+example executables: 5
+/tmp/nga-gate.<4 chars>/suite.ctest:88/89 Test #88: test_imgui_spirv_embedded .................................***Skipped   0.20 sec
+/tmp/nga-gate.<4 chars>/suite.ctest:100% tests passed, 0 tests failed out of 89
+/tmp/nga-gate.<4 chars>/rel.ctest: 4/10 Test #68: test_startup_failures_validation_forwarding ...............***Skipped   0.00 sec
+/tmp/nga-gate.<4 chars>/rel.ctest:100% tests passed, 0 tests failed out of 10
+```
+
+The times can differ. No `FAILED:` line and no `MISSING:` line. The two `Skipped` lines are inherited: Task 9 recorded the first (the slangc of this host differs from the header version), and Task 2 recorded the second (builds with `NDEBUG` have no validation). Before: the old gate rule of `CLAUDE.md` needed one `FAILED:` line for `example_window_win32.cpp.o`, and this tree prints none, so the old rule fails it.
+
+When `test_command_context` is the only failure, run the two commands that start with `bash` and `cat` again, and record the flake in the bd task notes (Global Constraints). A second failure in a row, or any other failure, fails the gate: stop and report. Fix nothing on `integration`.
+
+- [ ] **Step 17: Record the result and remove the scratch directory**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task10")
+cd "$M"
+git status --porcelain
+git rerere status
+N=$(cat <<EOF
+Implementer: integration rebuilt = $(git rev-parse integration) on petafab ee7545d, 10 merges + 2 CLAUDE.md commits. validation-forwarding $(git rev-parse --short=7 validation-forwarding~1) (tests) and $(git rev-parse --short=7 validation-forwarding) (docs) hold the conflicts with device-lost and debug-utils. Every merge clean, merge-tree equal 10/10, rerere status empty, nga-col.33 joint gone, header grep 0. Gate: $(grep -E '^(suite|release|examples)=|^example executables|^MISSING|tests passed' "$S/gate.out" | sed 's|^/tmp/nga-gate\.[^/]*/||' | tr '\n' ' ')
+EOF
+)
+printf '%s\n' "$N"
+bd update nga-col.59.10 --append-notes "$N"
+tmp-rm "$S"
+rm "$M/.git/nga-wsi-sync-task10"
+git worktree list | grep -c nga-wsi-sync
+```
+
+Expected: no status line, no `git rerere status` line, then the notes line, which holds `suite=0 release=0 examples=0 example executables: 5`, no `MISSING`, and two `100% tests passed` parts. Then `0` from the last `grep -c`.
+
+- [ ] **Step 18: STOP — the orchestrator runs `review-branch`**
+
+The implementer ends its report here. Report the `integration` sha, the two `validation-forwarding` commits, and the output of steps 12 and 16. An implementer cannot invoke a skill, so steps 19 and 20 belong to the orchestrator.
+
+- [ ] **Step 19 (orchestrator): Review the whole fork diff and triage it**
+
+Run in the main checkout `/home/hoho/katsepolygon/forks/NoGraphicsAPI`, on `integration` (plan header, "Repository notes"):
+
+1. Invoke the skill `review-branch` with `--base petafab --scope-only`, and read `gateAction` and `gateReason`. When it refuses the run as too large and names `review-large`, invoke `review-large` with `--base petafab` instead, for the preview and for the billed run.
+2. Invoke the billed run with `--base petafab`, once.
+3. Before the first fix commit, record the tip: `bd update nga-col.59 --append-notes "FIXBASE: $(git -C /home/hoho/katsepolygon/forks/NoGraphicsAPI rev-parse integration)"`.
+4. Triage each finding by writing-plans Execution Handoff step 9. Each one ends in one of three states:
+   - **Fixed.** Fix it on its topic, in its worktree under `.worktrees/`, with a test where one can fail, and run the tests of that topic. In the main checkout, run `git merge --no-ff --cleanup=whitespace -m "merge: <topic> into integration again: <finding title> (nga-col.59.10)" <topic>`. The merge must exit 0. On a conflict, run `git merge --abort` and resolve it on the later topic, as step 4 of "Upstream sync" in `CLAUDE.md` says. Then run steps 12 and 16 of this task again: the branch check prints nothing, the `merge-tree` loop prints only `same`, and the gate passes.
+   - **Filed.** File it with `bd-file` under nga-col, with `--labels discovered`.
+   - **Rejected.** Reject it with evidence: a file and a symbol, or a recorded decision.
+   Record each filed or rejected finding with `bd-finding record`, and each kept finding with `bd-rework record`, as step 9 says.
+5. Append the list to the epic notes, one line per finding with its file, its title, its decision and its commit, bead or evidence: `bd update nga-col.59 --append-notes "Review (review-branch --base petafab): ..."`.
+6. When a fix landed, re-review the fix commits with `review-branch --base <FIXBASE> --rerun`, as step 9 says. Do not re-run until a report comes back clean.
+
+- [ ] **Step 20 (orchestrator): Record the final tip**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
+git -C "$M" status --porcelain
+bd update nga-col.59.10 --append-notes "LAST: integration=$(git -C "$M" rev-parse integration)"
+```
+
+Expected: no line from the branch check and no status line. The section "Finish" reads that sha.
 
 ---
 
