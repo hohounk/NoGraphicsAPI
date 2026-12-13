@@ -922,8 +922,8 @@ Expected: no status line and the tip sha. Append to the bd task notes: the outpu
 
 ### Task 6: Replay `clang-warnings` and `debug-utils`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branches `clang-warnings` and `debug-utils` hold their commits on top of `petafab`.
 
@@ -933,8 +933,17 @@ Expected: no status line and the tip sha. Append to the bd task notes: the outpu
 - `test_debug_utils` passes in a Debug and a Release build of `debug-utils`.
 - `git merge-tree --write-tree --name-only debug-utils validation-forwarding` reports no conflict. If it does, the bd task notes record the conflict for Task 10.
 
-**Files (expected):**
-- Modify: the files of the `clang-warnings` and `debug-utils` commits (through the rebase)
+**Files:**
+- Modify: `tests/multithreading_test.cpp` (replay of `dce2070` on `clang-warnings`)
+- Modify: `tests/texture_upload_tiles_test.cpp` (replay of `dce2070` on `clang-warnings`)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (replay of `debug-utils`)
+- Modify: `src/NoGraphicsAPI.cpp` (replay of `debug-utils`. The two `clang-warnings` commits on this file are dropped.)
+- Modify: `src/NoGraphicsAPIMetal.mm` (replay of `debug-utils`, not compiled on this host)
+- Modify: `tests/CMakeLists.txt` (replay of `debug-utils`)
+- Create: `tests/debug_utils_test.cpp` (replay of `debug-utils`. The file is new against `petafab`, and the rebase writes it.)
+- Modify: `docs/vulkan-support.md` (replay of `debug-utils`)
+
+No step edits a file by hand. Each path above changes only through a `git rebase` in the worktree of its topic.
 
 **Interfaces:**
 - Consumes: branch `petafab` and the tags `pre-wsi-sync/clang-warnings` and `pre-wsi-sync/debug-utils` (source: Task 1 Produces). Branch `validation-forwarding` (source: Task 2 Produces).
@@ -943,7 +952,262 @@ Expected: no status line and the tip sha. Append to the bd task notes: the outpu
 **Assumptions:**
 - A1: `debug-utils` enables `VK_EXT_debug_utils` in every build for object names, independently of `debug_utils_available` (source: `CLAUDE.md` row of `debug-utils`).
 - A2: `git merge-tree` of the old `linux-wsi` and `debug-utils` was clean on 2026-12-13, so the messenger block of `validation-forwarding` is expected to merge clean too.
+  - absorbed: the messenger block merges clean: `src/NoGraphicsAPI.cpp`, `include/NoGraphicsAPI/NoGraphicsAPI.hpp` and `tests/CMakeLists.txt` auto-merge. `docs/vulkan-support.md` conflicts. `8586788` of `debug-utils` and `9258102` of `validation-forwarding` both rewrite the line `` Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available. `` (trial `git merge-tree` of a trial replay of `debug-utils` against `validation-forwarding` `9258102`, 2026-12-13). Step 10 records the conflict for Task 10, as the last acceptance criterion says.
 - A3: the worktrees `.worktrees/clang-warnings` and `.worktrees/debug-utils` are clean (source: `git worktree list`, 2026-12-13).
+
+**What the trial replay showed** (detached scratch worktrees, rerere off, 2026-12-13, against `petafab` `ee7545d`):
+- `clang-warnings`: `dce2070` replays clean. `dd45bd1` and `fcf16d1` conflict in `src/NoGraphicsAPI.cpp`, and `petafab` already holds the fix of each one. Upstream commit `f45c288` writes the queue mask as `~VkQueueFlags(...)`, and it marks `max_instance_layers` and `has_valid_texture_usage_bits` `[[maybe_unused]]`. Both commits are dropped with `git rebase --skip`. The topic keeps 1 commit.
+- A Release build of the target `NoGraphicsAPI` prints 3 warnings at the old base `0e1ef38`, the ones that `dd45bd1` and `fcf16d1` fix, and 0 warnings at `petafab`. The `-Wformat` warnings that `dce2070` fixes sit in two test sources, outside the target `NoGraphicsAPI`. On this host only a Debug build prints them, because an optimized build prints no `-Wformat` warning for these lines. Step 2 therefore also measures a Debug build of the two test targets.
+- `debug-utils`: all 4 commits replay clean. `31b1e0a` shows `!` in the range-diff only because its context changed: `petafab` replaced `#if defined(_WIN32)` with `if (presentation)` next to the hunk. No added or removed line of the patch changed. `test_debug_utils` passed in a Debug and a Release build.
+
+This task writes no new assertion, so it has no mutation step. The RED values are the state before each replay: `petafab` is not an ancestor of either branch (step 1), and the base builds print the warnings (step 2).
+
+- [ ] **Step 1: Check the two worktrees and record the old state**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W1=$M/.worktrees/clang-warnings
+W2=$M/.worktrees/debug-utils
+git -C "$W1" status --porcelain; git -C "$W2" status --porcelain
+git -C "$W1" rev-parse --abbrev-ref HEAD; git -C "$W2" rev-parse --abbrev-ref HEAD
+git -C "$M" rev-parse 'pre-wsi-sync/clang-warnings^{commit}' clang-warnings 'pre-wsi-sync/debug-utils^{commit}' debug-utils
+git -C "$M" merge-base --is-ancestor petafab clang-warnings; echo "cw-ancestor=$?"
+git -C "$M" merge-base --is-ancestor petafab debug-utils; echo "du-ancestor=$?"
+git -C "$M" rev-list --count petafab..clang-warnings petafab..debug-utils
+git -C "$M" rev-list --count petafab..clang-warnings; git -C "$M" rev-list --count petafab..debug-utils
+git -C "$M" rev-parse --short petafab
+```
+
+Expected: no status lines. `clang-warnings`, then `debug-utils`. Four shas in two equal pairs: `fcf16d1e1748956cd5518789cd76d68aebc4c4d5` twice, then `858678892ce21ed98708bd1dd4d6bc2b9187e90f` twice. `cw-ancestor=1` and `du-ancestor=1` (before; step 5 and step 8 print `0`). The combined count is `7`, then `3` and `4`. Last, `ee7545d`. When a status line prints, a branch sha differs from its tag, or `petafab` is not `ee7545d`, stop and report: the trial of this task ran against that state.
+
+- [ ] **Step 2: Measure the warnings at the old base and at `petafab`**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+git -C "$M" worktree add -q --detach "$B/old" 0e1ef38
+git -C "$M" worktree add -q --detach "$B/base" petafab
+cmake -S "$B/old" -B "$B/old-rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/old-rel.cfg" 2>&1 \
+  && cmake --build "$B/old-rel" --target NoGraphicsAPI > "$B/old-rel.build" 2>&1; echo "old-rel=$?"
+cmake -S "$B/base" -B "$B/base-rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/base-rel.cfg" 2>&1 \
+  && cmake --build "$B/base-rel" --target NoGraphicsAPI > "$B/base-rel.build" 2>&1; echo "base-rel=$?"
+cmake -S "$B/base" -B "$B/base-dbg" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/base-dbg.cfg" 2>&1 \
+  && cmake --build "$B/base-dbg" --target test_multithreading test_texture_upload_tiles > "$B/base-dbg.build" 2>&1; echo "base-dbg=$?"
+for l in old-rel base-rel base-dbg; do echo "$l warnings: $(grep -c 'warning:' "$B/$l.build")"; grep -o '[A-Za-z_]*/[A-Za-z_]*\.cpp:[0-9]*:[0-9]*: warning: .*' "$B/$l.build"; done
+git -C "$M" worktree remove --force "$B/old"
+git -C "$M" worktree remove --force "$B/base"
+tmp-rm "$B"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `old-rel=0`, `base-rel=0`, `base-dbg=0`. Then, in any order inside each group:
+
+```
+old-rel warnings: 3
+src/NoGraphicsAPI.cpp:1777:28: warning: implicit conversion changes signedness: 'int' to 'VkQueueFlags' (aka 'unsigned int') [-Wsign-conversion]
+src/NoGraphicsAPI.cpp:40:18: warning: unused variable 'max_instance_layers' [-Wunused-const-variable]
+src/NoGraphicsAPI.cpp:361:6: warning: function 'has_valid_texture_usage_bits' is not needed and will not be emitted [-Wunneeded-internal-declaration]
+base-rel warnings: 0
+base-dbg warnings: 2
+tests/texture_upload_tiles_test.cpp:36:135: warning: format specifies type 'unsigned long long' but the argument has type 'uint64' (aka 'unsigned long') [-Wformat]
+tests/multithreading_test.cpp:271:107: warning: format specifies type 'unsigned long long' but the argument has type 'unsigned long' [-Wformat]
+```
+
+The first group is what `dd45bd1` and `fcf16d1` fix. `base-rel warnings: 0` says that `petafab` fixed them. The third group is what `dce2070` fixes, and `petafab` still prints it. Step 6 runs the same builds on the replayed `clang-warnings` and expects 0 in each. When `base-rel` prints a warning, or `base-dbg` prints other lines, stop and report: the drop decisions of steps 3 and 4 rest on these values.
+
+- [ ] **Step 3: Rebase `clang-warnings` and drop `dd45bd1`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W1=$M/.worktrees/clang-warnings
+cd "$W1"
+git rebase petafab > /dev/null 2>&1; echo "rebase=$?"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+git show petafab:src/NoGraphicsAPI.cpp | grep -cF '!(flags & ~VkQueueFlags(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT)))'
+git show 0e1ef38:src/NoGraphicsAPI.cpp | grep -cF '!(flags & ~VkQueueFlags(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT)))'
+```
+
+Expected: `rebase=1`, `dd45bd1`, `src/NoGraphicsAPI.cpp`, then `1` for `petafab` and `0` for the old base. The rebase stopped on `dd45bd1` with a conflict in the queue mask of `inspect_candidate`. `petafab` writes that mask as `~VkQueueFlags(...)`, which is unsigned, so it covers the commit. Do not resolve the conflict. Drop the commit:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/clang-warnings
+GIT_EDITOR=true git rebase --skip > /dev/null 2>&1; echo "skip=$?"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+```
+
+Expected: `skip=1`, `fcf16d1`, `src/NoGraphicsAPI.cpp`. Step 4 handles that stop. rerere is on in this clone, so it may print `Recorded preimage` or `Resolved ... using previous resolution` for this file. Neither matters: the skip drops the commit with whatever rerere wrote. When the rebase stops at another commit or names another file, stop and report.
+
+- [ ] **Step 4: Drop `fcf16d1` and finish the rebase**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/clang-warnings
+for r in petafab 0e1ef38; do
+    echo "$r: $(git show $r:src/NoGraphicsAPI.cpp | grep -cF '[[maybe_unused]] constexpr uint32 max_instance_layers = 64;') $(git show $r:src/NoGraphicsAPI.cpp | grep -cF '[[maybe_unused]] bool has_valid_texture_usage_bits(TextureUsage usage) noexcept')"
+done
+GIT_EDITOR=true git rebase --skip 2>&1 | tail -1; echo "skip=${PIPESTATUS[0]}"
+git rerere status
+git status --porcelain
+```
+
+Expected: `petafab: 1 1` and `0e1ef38: 0 0`. `petafab` marks both declarations `[[maybe_unused]]`, which covers `fcf16d1`. The topic's own approach, which moves the constant into the `NDEBUG` block, conflicts with that choice, and the adaptation rule keeps `petafab`'s. Then `Successfully rebased and updated refs/heads/clang-warnings.`, `skip=0`, and no line from `git rerere status` or `git status --porcelain`.
+
+- [ ] **Step 5: Check the replayed `clang-warnings`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab clang-warnings; echo "cw-ancestor=$?"
+git -C "$M" rev-list --count petafab..clang-warnings
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/clang-warnings clang-warnings
+git -C "$M" diff --stat petafab clang-warnings
+git -C "$M" rev-parse 'pre-wsi-sync/clang-warnings^{commit}'
+```
+
+Expected: `cw-ancestor=0` (step 1 printed `1`). `1` (step 1 printed `3`). The range-diff, with the new sha in place of `<new>`:
+
+```
+1:  dce2070 = 1:  <new> fix(tests): match the %llu format to uint64 operands
+2:  dd45bd1 < -:  ------- fix(vulkan): keep the transfer-queue mask unsigned
+3:  fcf16d1 < -:  ------- fix(vulkan): keep assert-only declarations quiet in Release builds
+```
+
+Then `tests/multithreading_test.cpp | 2 +-`, `tests/texture_upload_tiles_test.cpp | 2 +-` and `2 files changed, 2 insertions(+), 2 deletions(-)`. Last, `fcf16d1e1748956cd5518789cd76d68aebc4c4d5`: the tag still holds the old tip. The replayed commit had no conflict, so it keeps its original message (Global Constraints).
+
+- [ ] **Step 6: Build the replayed `clang-warnings` and check its warnings**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W1=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/clang-warnings
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W1" -B "$B/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 \
+  && cmake --build "$B/rel" --target NoGraphicsAPI > "$B/rel.build" 2>&1; echo "rel=$?"
+cmake -S "$W1" -B "$B/dbg" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 \
+  && cmake --build "$B/dbg" --target test_multithreading test_texture_upload_tiles > "$B/dbg.build" 2>&1; echo "dbg=$?"
+for l in rel dbg; do echo "$l warnings: $(grep -c 'warning:' "$B/$l.build")"; grep -o '[A-Za-z_]*/[A-Za-z_]*\.cpp:[0-9]*:[0-9]*: warning: .*' "$B/$l.build"; done
+grep -c 'Building CXX object CMakeFiles/NoGraphicsAPI.dir/src/NoGraphicsAPI.cpp.o' "$B/rel.build"
+tmp-rm "$B"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `rel=0`, `dbg=0`, `rel warnings: 0`, `dbg warnings: 0`, no warning line, and `1`: the Release build compiled `src/NoGraphicsAPI.cpp`, so its 0 is a measurement. Step 2 printed `3` for the old base (Release) and `2` for `petafab` (Debug). A warning line here fails the step: report it and keep the branch as it is.
+
+- [ ] **Step 7: Rebase `debug-utils`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W2=$M/.worktrees/debug-utils
+cd "$W2"
+git rebase petafab 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"
+git rerere status
+git status --porcelain
+```
+
+Expected: one line that ends with `Successfully rebased and updated refs/heads/debug-utils.` (the progress lines `Rebasing (1/4)` to `Rebasing (4/4)` come before it on the same line, joined by carriage returns), `rebase=0`, and no line from `git rerere status` or `git status --porcelain`. When the rebase stops on a conflict, stop and report the commit (`git rev-parse --short REBASE_HEAD`) and the file (`git diff --name-only --diff-filter=U`). The trial of this task replayed all 4 commits with no conflict, so a stop means the tree changed since then.
+
+- [ ] **Step 8: Check the replayed `debug-utils`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab debug-utils; echo "du-ancestor=$?"
+git -C "$M" rev-list --count petafab..debug-utils
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/debug-utils debug-utils | grep -E '^[0-9]+: '
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/debug-utils debug-utils | grep -cE '^    [-+][-+]'
+git -C "$M" show debug-utils:src/NoGraphicsAPI.cpp | grep -cF 'const bool debug_utils = has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);'
+git -C "$M" show petafab:src/NoGraphicsAPI.cpp | grep -cF 'const bool debug_utils = has_name({instance_extensions, instance_extension_count}, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);'
+git -C "$M" diff --stat petafab debug-utils | tail -1
+git -C "$M" rev-parse 'pre-wsi-sync/debug-utils^{commit}'
+```
+
+Expected: `du-ancestor=0` (step 1 printed `1`). `4`. The four range-diff lines, with the new shas in place of `<new>`:
+
+```
+1:  31b1e0a ! 1:  <new> feat(vulkan): name heaps, textures, views and pipelines through VK_EXT_debug_utils (nga-col.6)
+2:  92321b1 = 2:  <new> feat(vulkan): open and close named command regions through VK_EXT_debug_utils (nga-col.8)
+3:  e67251d = 3:  <new> fix(vulkan): assert live handles in set_debug_name (nga-col.6)
+4:  8586788 = 4:  <new> docs(vulkan): VK_EXT_debug_utils is on in every build (nga-col.6, nga-col.8)
+```
+
+Then `0`: no added or removed line of any patch changed. The `!` of `31b1e0a` is a context change only, because `petafab` replaced `#if defined(_WIN32)` with `if (presentation)` next to the hunk. A count above `0` means that the rebase changed the code of a commit: stop and report the range-diff. Then `1` on `debug-utils` and `0` on `petafab`: the extension is enabled outside `#if !defined(NDEBUG)`, in every build (assumption A1). Then `6 files changed, 372 insertions(+), 2 deletions(-)`. Last, `858678892ce21ed98708bd1dd4d6bc2b9187e90f`: the tag still holds the old tip. All 4 commits replayed with no conflict and keep their original messages.
+
+- [ ] **Step 9: Run `test_debug_utils` in a Debug and a Release build**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W2=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/debug-utils
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W2" -B "$B/dbg" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 \
+  && cmake --build "$B/dbg" --target test_debug_utils > "$B/dbg.build" 2>&1; echo "dbg=$?"
+ctest --test-dir "$B/dbg" -R '^test_debug_utils$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|No tests'
+cmake -S "$W2" -B "$B/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 \
+  && cmake --build "$B/rel" --target test_debug_utils > "$B/rel.build" 2>&1; echo "rel=$?"
+ctest --test-dir "$B/rel" -R '^test_debug_utils$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|No tests'
+tmp-rm "$B"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `dbg=0`, a line `test_debug_utils ... Passed` and `100% tests passed, 0 tests failed out of 1`, then `rel=0` and the same two lines for the Release build. On `petafab` the same `ctest` call prints `No tests were found!!!`, because the test exists only on the topic. A `Not Run`, `***Skipped` or `Failed` line fails the step: the test does not skip on this host (trial of 2026-12-13).
+
+- [ ] **Step 10: Check the merge of `debug-utils` and `validation-forwarding`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-tree --write-tree --name-only debug-utils validation-forwarding; echo "mt=$?"
+T=$(git -C "$M" merge-tree --write-tree debug-utils validation-forwarding | head -1)
+git -C "$M" show "$T:docs/vulkan-support.md" | sed -n '/^<<<<<<< /,/^>>>>>>> /p'
+```
+
+Expected, with the tree sha in place of `<tree>`:
+
+```
+<tree>
+docs/vulkan-support.md
+
+Auto-merging docs/vulkan-support.md
+CONFLICT (content): Merge conflict in docs/vulkan-support.md
+Auto-merging include/NoGraphicsAPI/NoGraphicsAPI.hpp
+Auto-merging src/NoGraphicsAPI.cpp
+Auto-merging tests/CMakeLists.txt
+mt=1
+```
+
+Then the conflict hunk of `docs/vulkan-support.md`, between `<<<<<<< debug-utils` and `>>>>>>> validation-forwarding`: the `debug-utils` side holds the four lines that start `` Every build enables `VK_EXT_debug_utils` when the instance offers it. ``, and the `validation-forwarding` side holds `` Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available. `` and the two lines about `DeviceDesc::validation = false`. The acceptance criterion allows this conflict and asks for a record. Do not resolve it here: Task 10 resolves it on a topic, as the Global Constraints require. When `mt=0`, the record of step 12 says "no conflict" instead. When another file conflicts, stop and report.
+
+- [ ] **Step 11: Give both worktrees a fresh compile database**
+
+`petafab` adds source files (`cmake/NoGraphicsAPILinuxWindow.cmake`, the Linux window sources, `tests/presentation_linux_test.cpp`), so the ignored `build-clangd/` of each worktree names an old file list. Configure it again, as `CLAUDE.md` section "clangd" says. Run with a 600000 ms Bash timeout:
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+L=$(mktemp -d /tmp/nga-wsi-sync.XXXX)
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+for t in clang-warnings debug-utils; do
+    cd "$M/.worktrees/$t"
+    cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$L/$t.cfg" 2>&1 \
+      && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "$t clangd=$?"
+    git status --porcelain
+done
+tmp-rm "$L"
+```
+
+Expected: `clang-warnings clangd=0` and `debug-utils clangd=0`, and no status line. When a configure fails, run the block again without its last line, read `$L/<topic>.cfg`, report, and remove `$L` with `tmp-rm`.
+
+- [ ] **Step 12: Record**
+
+No commit: the two rebases rewrote the branches, and every replayed commit keeps its original message. Append to the bd task notes:
+
+- The tips: `git rev-parse clang-warnings debug-utils`.
+- The outputs of steps 2, 5, 6, 8, 9 and 10.
+- The drops of `clang-warnings`, each with its reason:
+  - `dd45bd1` fix(vulkan): keep the transfer-queue mask unsigned. Dropped: `petafab` `ee7545d` (upstream commit `f45c288`) writes the mask as `~VkQueueFlags(VK_QUEUE_TRANSFER_BIT | VK_QUEUE_SPARSE_BINDING_BIT | VK_QUEUE_PROTECTED_BIT)`, which is unsigned. The Release build of `petafab` prints no `-Wsign-conversion` warning there, and the old base printed it at `src/NoGraphicsAPI.cpp:1777:28`.
+  - `fcf16d1` fix(vulkan): keep assert-only declarations quiet in Release builds. Dropped: `f45c288` marks `max_instance_layers` and `has_valid_texture_usage_bits` `[[maybe_unused]]`. The Release build of `petafab` prints neither `-Wunused-const-variable` nor `-Wunneeded-internal-declaration`, and the old base printed both. The topic's own fix, the constant inside `#if !defined(NDEBUG)`, conflicts with that choice, and the adaptation rule keeps `petafab`'s.
+- Which warnings upstream fixed: the three of `dd45bd1` and `fcf16d1` (step 2, `old-rel` against `base-rel`). The two `-Wformat` warnings of `dce2070` sit in `tests/multithreading_test.cpp` and `tests/texture_upload_tiles_test.cpp`, outside the target `NoGraphicsAPI`. Only a Debug build prints them on this host. `petafab` prints them and the replayed topic does not (steps 2 and 6).
+- `debug-utils`: all 4 commits replayed with no conflict and no change of code. The Metal part of `31b1e0a` and `92321b1` (`src/NoGraphicsAPIMetal.mm`) replayed clean and was not compiled: this host has no Metal toolchain.
+- For Task 10: `git merge-tree --write-tree --name-only debug-utils validation-forwarding` exits 1 with a content conflict in `docs/vulkan-support.md`. `8586788` of `debug-utils` and `9258102` of `validation-forwarding` both rewrite the line `` Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available. `` Quote the hunk of step 10. `src/NoGraphicsAPI.cpp`, `include/NoGraphicsAPI/NoGraphicsAPI.hpp` and `tests/CMakeLists.txt` auto-merge, so the messenger block itself merges clean.
 
 ---
 
