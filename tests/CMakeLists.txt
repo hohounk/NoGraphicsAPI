@@ -508,6 +508,9 @@ if(NOT APPLE)
         NOGRAPHICSAPI_FAILURE_COMPUTE="${queue_family_spv}"
         NOGRAPHICSAPI_FAILURE_VERTEX="${continuation_vertex_spv}"
         NOGRAPHICSAPI_FAILURE_FRAGMENT="${continuation_fragment_spv}")
+    # The forwarded probe message prints the "NoGraphicsAPI validation:" prefix on purpose.
+    add_test(NAME test_startup_failures_validation_forwarding COMMAND test_startup_failures --validation-forwarding)
+    set_tests_properties(test_startup_failures_validation_forwarding PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error")
     add_test(NAME test_startup_failures COMMAND test_startup_failures)
     set_tests_properties(test_startup_failures PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
     foreach(operation vkQueueSubmit2 vkWaitSemaphores vkGetQueryPoolResults vkDeviceWaitIdle)

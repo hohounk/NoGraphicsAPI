@@ -41,6 +41,7 @@ VkImageUsageFlags last_view_usage = 0;
 uint32 failures = 0, reports = 0;
 bool reported_fatal = false;
 char diagnostic[2048]{};
+uint32 instance_layers = 0;
 
 VkResult enumerate_extensions(gpu::Span<const char* const> names, uint32* count, VkExtensionProperties* values) noexcept
 {
@@ -172,8 +173,14 @@ bool inject(const char* operation) noexcept
         return inject(#name) ? failure_result : name arguments; \
     }
 
-TEST_CREATE(vkCreateInstance, (const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* instance),
-    (info, allocator, instance), instances)
+VkResult VKAPI_CALL test_vkCreateInstance(const VkInstanceCreateInfo* info, const VkAllocationCallbacks* allocator, VkInstance* instance)
+{
+    instance_layers = info->enabledLayerCount;
+    if (inject("vkCreateInstance")) return failure_result;
+    const VkResult result = vkCreateInstance(info, allocator, instance);
+    if (result == VK_SUCCESS) ++live.instances;
+    return result;
+}
 TEST_CREATE(vkCreateBuffer, (VkDevice device, const VkBufferCreateInfo* info, const VkAllocationCallbacks* allocator, VkBuffer* buffer),
     (device, info, allocator, buffer), buffers)
 TEST_CREATE(vkAllocateMemory, (VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator, VkDeviceMemory* memory),
@@ -693,6 +700,60 @@ void pipeline_failures(gpu::Device* device) noexcept
     unchanged(before);
 }
 
+void validation_disabled() noexcept
+{
+    const NativeResources before = live;
+    arm(nullptr);
+    const gpu::DeviceInit init = gpu::create_device({.validation = false});
+    check(init.device != nullptr, "device creation without validation succeeds");
+    if (!init.device) return;
+    check(!instance_layers && !init.device->debug_messenger, "validation = false enables no layer and no messenger");
+    gpu::destroy_device(init.device);
+    unchanged(before);
+}
+
+int validation_forwarding_case() noexcept
+{
+#if defined(NDEBUG)
+    printf("SKIP: builds with NDEBUG have no validation.\n");
+    return 77;
+#else
+    gpu::set_error_callback(receive_error);
+    const gpu::DeviceInit init = gpu::create_device();
+    if (init.error == gpu::Error::unsupported)
+    {
+        printf("SKIP: required Vulkan device features are unavailable.\n");
+        return 77;
+    }
+    if (!init.device) return 1;
+    gpu::Device* device = init.device;
+    if (!device->debug_messenger)
+    {
+        printf("SKIP: VK_EXT_debug_utils is unavailable.\n");
+        gpu::destroy_device(device);
+        return 77;
+    }
+    const PFN_vkSubmitDebugUtilsMessageEXT submit_message =
+        gpu::load_instance_proc<PFN_vkSubmitDebugUtilsMessageEXT>(device->instance, "vkSubmitDebugUtilsMessageEXT");
+    check(submit_message != nullptr, "vkSubmitDebugUtilsMessageEXT is available with VK_EXT_debug_utils");
+    if (submit_message)
+    {
+        const VkDebugUtilsMessengerCallbackDataEXT info{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "info probe"};
+        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+        arm(nullptr);
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &info);
+        check(reports == 0, "messages below warning severity are not forwarded");
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+        check(reports == 1 && !reported_fatal && !strcmp(diagnostic, "NoGraphicsAPI validation: warning probe"),
+            "a validation warning reaches the error callback as nonfatal");
+    }
+    gpu::destroy_device(device);
+    gpu::set_error_callback(nullptr);
+    printf("Validation forwarding: %u failures\n", failures);
+    return failures ? 1 : 0;
+#endif
+}
+
 void optional_capabilities(gpu::Device* device) noexcept
 {
     VkExtensionProperties extensions[gpu::max_device_extensions]{};
@@ -850,10 +911,12 @@ int main(int argc, char** argv)
 {
     if (argc == 3 && !strcmp(argv[1], "--device-lost")) return device_lost_case(argv[2]);
     gpu::set_error_callback(receive_error);
+    if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
     arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
     gpu::DeviceInit init = gpu::create_device();
     check(!init.device && init.error == gpu::Error::out_of_memory, "instance allocation failure returns an error instead of terminating");
     reported("vkCreateInstance", {});
+    validation_disabled();
     arm(nullptr);
     init = gpu::create_device({.timestamp_query_count = 8});
     if (init.error == gpu::Error::unsupported)
