@@ -514,8 +514,8 @@ Append to the bd task notes: the outputs of steps 5, 8, 9 and 10, and the tip `g
 
 ### Task 3: Fresh topic `linux-wsi`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branch `linux-wsi` starts again from `petafab` and holds 2 commits: the nga-col.50 fix in `swapchain_surface_configuration_changed`, and a window test of a zero drawable extent on Wayland.
 
@@ -527,10 +527,10 @@ Append to the bd task notes: the outputs of steps 5, 8, 9 and 10, and the tip `g
 - The window test passes on this machine under Wayland in a Debug and a Release build.
 - The test does not repeat a check that upstream's `test_presentation` makes.
 
-**Files (expected):**
+**Files:**
 - Modify: `src/NoGraphicsAPI.cpp` (`swapchain_surface_configuration_changed`)
 - Create: `tests/zero_extent_linux_test.cpp`
-- Modify: `tests/CMakeLists.txt`
+- Modify: `tests/CMakeLists.txt` (the `if(TARGET NoGraphicsAPI_linux_window)` block)
 
 **Interfaces:**
 - Consumes: `LinuxWindow { void* display; void* wayland_surface; unsigned long x11_window; uint32x2 extent; }` and `DeviceDesc::window` (source: existing on `petafab`). `void* open_example_window(const char* title, uint32 width, uint32 height)` of `examples/common/example_window_linux.cpp`, built as the CMake target `NoGraphicsAPI_linux_window` (source: existing on `petafab`). `gpu::acquire(CommandBuffer*) -> SwapchainFrame` (source: existing). Branch `petafab` and tag `pre-wsi-sync/linux-wsi` (source: Task 1 Produces).
@@ -542,6 +542,321 @@ Append to the bd task notes: the outputs of steps 5, 8, 9 and 10, and the tip `g
 - A3: `open_example_window(nullptr, ...)` returns a `LinuxWindow*` with an unmapped surface, or null when neither Wayland nor X11 is reachable (source: `examples/common/example_window_linux.cpp` of `petafab`, 2026-12-13).
 - A4: upstream's `tests/presentation_linux_test.cpp` has no zero-extent case (source: spec review of 2026-12-13).
 - A5: the old `linux-wsi` worktree is clean, and the branch can move with `git switch -C linux-wsi petafab` after Task 1 tagged its tip.
+
+The CTest test of this task is `test_zero_extent`, built from `tests/zero_extent_linux_test.cpp`. The name shares no prefix with `test_presentation`, so a gate regex `^test_(presentation|zero_extent)$` selects each one by name. Task 10 names it in the gate.
+
+The zero-extent test is a characterization test: upstream's `acquire` already returns an empty frame at a zero extent, so no code change turns it green. Its RED value is the missing test (step 3), and the mutants of step 12 prove that each assertion can fail. The nga-col.50 fix has no automated test (spec, "New topic `linux-wsi`"): no driver gives `VK_SUBOPTIMAL_KHR` on demand, and the anti-goals forbid a test hook. Its check is the diff of step 5, and its commit message records the gap.
+
+- [ ] **Step 1: Move the branch to `petafab`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/linux-wsi
+git -C "$W" status --porcelain
+git rev-parse 'pre-wsi-sync/linux-wsi^{commit}' linux-wsi
+git rev-list --count petafab..linux-wsi
+git -C "$W" switch -C linux-wsi petafab
+git -C "$W" rev-parse HEAD petafab
+git rev-list --count petafab..linux-wsi
+git rev-parse --short 'pre-wsi-sync/linux-wsi^{commit}'
+```
+
+Expected: no status lines. Then two equal shas `bfdbad3d86f4e933e35f69b678be61caebb11c5b`, and the count `12` (before). Then `Reset branch 'linux-wsi'`, two equal shas `ee7545df613e9337c67088e2d2c7f3dd6c4f198e`, the count `0` (after), and `bfdbad3`: the tag still holds the old tip. When a status line prints, or the first two shas differ, stop and report: the old branch holds work that Task 1 did not tag.
+
+- [ ] **Step 2: Give the worktree a fresh compile database**
+
+The ignored `build-clangd/` of the old branch names files of the old tree. Configure it again, as `CLAUDE.md` section "clangd" says:
+
+```bash
+cd "$W"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > /tmp/nga-clangd.cfg 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+git -C "$W" status --porcelain
+```
+
+Expected: `clangd=0` and no status line. Step 9 adds a source file, so run the same two commands again after step 9.
+
+- [ ] **Step 3: Build the base and prove that the zero-extent test is missing**
+
+```bash
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+test -n "$DISPLAY" && echo "x11=$DISPLAY"
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+cmake -S "$W" -B "$B/dbg" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_presentation > "$B/base.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_presentation$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+ctest --test-dir "$B/dbg" -R '^test_zero_extent$' --no-tests=error --timeout 120 > "$B/red.ctest" 2>&1; echo "red=$?"
+grep -c 'No tests were found' "$B/red.ctest"
+```
+
+Expected: `wayland=<name>`, `x11=<display>`, `B=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, one `Passed` line of `test_presentation` and `100% tests passed, 0 tests failed out of 1`. Then `red=` with a nonzero value and the count `1`: this is the RED value of step 10. Without `wayland=`, stop: the Global Constraints require a session with `WAYLAND_DISPLAY`. Without `x11=`, steps 11 and 12 cannot reach X11: stop and report. A `test_presentation` that exits 77 here is a failure of the task (Global Constraints). When `build` is not 0 because the target `test_presentation` is unknown, the configure found neither Xlib nor Wayland: read `$B/dbg.cfg` and report. Keep `B` and `W` for the next steps.
+
+- [ ] **Step 4: Fix nga-col.50**
+
+In `$W/src/NoGraphicsAPI.cpp`, inside `swapchain_surface_configuration_changed`, replace:
+
+```cpp
+    return extent.width == variable_extent ||
+           extent.height == variable_extent ||
+```
+
+with:
+
+```cpp
+    return capabilities.currentExtent.width == variable_extent ||
+           capabilities.currentExtent.height == variable_extent ||
+```
+
+Keep every other line of the function. `const VkExtent2D extent = drawable_extent(*swapchain.state, capabilities);` stays, and the four size and mode comparisons below the edit keep reading `extent`. Both callers of the function (`acquire` and `submit_and_present`) call it only after `VK_SUBOPTIMAL_KHR`, so a surface without a fixed extent recreates its swapchain on a suboptimal result and on no other.
+
+- [ ] **Step 5: Check the edit**
+
+```bash
+cd "$W"
+grep -c 'return capabilities.currentExtent.width == variable_extent ||' src/NoGraphicsAPI.cpp
+grep -c '^           capabilities.currentExtent.height == variable_extent ||' src/NoGraphicsAPI.cpp
+grep -c 'return extent.width == variable_extent ||' src/NoGraphicsAPI.cpp
+git diff --numstat
+```
+
+Before: `0`, `0`, `1`, and no numstat line. After: `1`, `1`, `0`, and the one line `2	2	src/NoGraphicsAPI.cpp`. The numstat proves that only the two `UINT_MAX` lines changed, so the size comparisons still read `drawable_extent()`.
+
+- [ ] **Step 6: Build and run `test_presentation` on the fix**
+
+```bash
+cmake --build "$B/dbg" --target test_presentation > "$B/fix.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_presentation$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `build=0`, one `Passed` line of `test_presentation`, and `100% tests passed, 0 tests failed out of 1`. This is a regression check only: it does not reach the fixed condition.
+
+- [ ] **Step 7: Commit the fix**
+
+```bash
+cd "$W"
+git add src/NoGraphicsAPI.cpp
+git commit -m "fix(wsi): recreate a suboptimal swapchain on a surface without a fixed extent (<task bead>)" \
+  -m "swapchain_surface_configuration_changed tested the result of drawable_extent() for UINT_MAX. On Linux,
+drawable_extent() returns window->extent when currentExtent is UINT_MAX, so its result is never UINT_MAX, and a
+VK_SUBOPTIMAL_KHR on a Wayland surface never recreated the swapchain. The UINT_MAX test reads
+capabilities.currentExtent again. The size comparisons keep drawable_extent(). Fixes nga-col.50." \
+  -m "The symptom that remains without this fix: on Wayland with Mesa WSI, new dmabuf feedback (for example after a
+change to fullscreen) makes each acquire and present return VK_SUBOPTIMAL_KHR with no change of size. The extent
+compare in acquire does not fire, so the swapchain is never recreated and direct scanout stays lost. This is
+reasoned from the code path, not reproduced. The NVIDIA driver of this machine does not show it." \
+  -m "No automated test covers this fix. No driver gives VK_SUBOPTIMAL_KHR on demand, and the fork adds no test
+hook to the surface code of upstream. The detector is review."
+git rev-list --count petafab..linux-wsi
+```
+
+Add the attribution lines that your session carries as the last `-m` paragraph (Global Constraints). Expected: `1`. Before: `0`.
+
+- [ ] **Step 8: Write the zero-extent test**
+
+Create `$W/tests/zero_extent_linux_test.cpp` with this content:
+
+```cpp
+#include "example_support.hpp"
+#include <stdio.h>
+
+namespace
+{
+uint32 failures = 0;
+
+void check(bool condition, const char* message) noexcept
+{
+    if (condition) return;
+    fprintf(stderr, "FAIL: %s\n", message);
+    ++failures;
+}
+}
+
+int main()
+{
+    void* window = open_example_window(nullptr, 256, 192);
+    if (!window) return 77;
+    gpu::LinuxWindow& native = *static_cast<gpu::LinuxWindow*>(window);
+    if (!native.wayland_surface)
+    {
+        printf("SKIP: an X11 window has a fixed extent, so the zero extent runs on Wayland only.\n");
+        close_example_window(window);
+        return 77;
+    }
+    const gpu::DeviceInit init = gpu::create_device({.window = window, .swapchain_format = gpu::Format::bgra8_srgb});
+    if (!init.device)
+    {
+        close_example_window(window);
+        return init.error == gpu::Error::unsupported ? 77 : 1;
+    }
+    gpu::CommandPool* pool = gpu::create_command_pool(init.device);
+    gpu::TimelinePoint done{.semaphore = gpu::create_timeline_semaphore(init.device)};
+    // Restore the first size after the zero extent, so that only the zero extent can make acquire rebuild the swapchain.
+    const gpu::uint32x2 extents[]{{.x = 256, .y = 192}, {}, {}, {.x = 256, .y = 192}};
+    for (uint32 i = 0; i < 4; ++i)
+    {
+        native.extent = extents[i];
+        if (i) gpu::wait_timeline(done);
+        gpu::reset_command_pool(pool);
+        gpu::CommandBuffer* commands = gpu::begin_commands(pool);
+        const gpu::SwapchainFrame frame = gpu::acquire(commands);
+        if (!native.extent.x)
+            check(!frame.render_view && !frame.extent.x && !frame.extent.y, "acquire returns an empty frame at a zero extent");
+        else if (i)
+            check(frame.render_view && frame.extent.x == native.extent.x && frame.extent.y == native.extent.y,
+                "acquire after a zero extent returns a frame of the restored extent");
+        gpu::end_commands(commands);
+        ++done.value;
+        if (frame.render_view)
+            gpu::submit_and_present(init.device, {.commands = {commands}, .completion = done});
+        else
+            gpu::submit(init.device, {.commands = {commands}, .completion = done});
+    }
+    gpu::wait_idle(init.device);
+    gpu::destroy_command_pool(pool);
+    gpu::destroy_timeline_semaphore(done.semaphore);
+    gpu::destroy_device(init.device);
+    close_example_window(window);
+    printf("Zero extent on Wayland: %u failures\n", failures);
+    return failures ? 1 : 0;
+}
+```
+
+The first frame has no check: upstream's `test_presentation` already checks that an acquire returns a frame of the window extent. The FAIL lines go to stderr, which is unbuffered, so a crash after a failed check still shows the line.
+
+- [ ] **Step 9: Register the test**
+
+In `$W/tests/CMakeLists.txt`, replace:
+
+```cmake
+    add_test(NAME test_presentation COMMAND test_presentation)
+    set_tests_properties(test_presentation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+endif()
+```
+
+with:
+
+```cmake
+    add_test(NAME test_presentation COMMAND test_presentation)
+    set_tests_properties(test_presentation PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    add_executable(test_zero_extent zero_extent_linux_test.cpp)
+    NoGraphicsAPI_disable_exceptions(test_zero_extent)
+    target_link_libraries(test_zero_extent PRIVATE NoGraphicsAPI_linux_window)
+    add_test(NAME test_zero_extent COMMAND test_zero_extent)
+    set_tests_properties(test_zero_extent PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+endif()
+```
+
+Then run the two commands of step 2 again, from `$W`. Expected: `clangd=0`.
+
+- [ ] **Step 10: Run the test to see it pass**
+
+```bash
+cmake --build "$B/dbg" --target test_zero_extent test_presentation > "$B/green.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_(presentation|zero_extent)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+test -x "$B/dbg/tests/test_zero_extent" && echo bin=ok
+"$B/dbg/tests/test_zero_extent"; echo "rc=$?"
+```
+
+Before (step 3): `No tests were found` for `^test_zero_extent$`. After: `build=0`, `Passed` lines of `test_presentation` and `test_zero_extent`, `100% tests passed, 0 tests failed out of 2`, `bin=ok`, then `Zero extent on Wayland: 0 failures` and `rc=0`. A `Not Run` or a skip of `test_zero_extent` fails this step (Global Constraints). If `bin=ok` is missing, find the binary with `find "$B/dbg" -name test_zero_extent -type f`, and use that path here and in steps 11 and 12.
+
+- [ ] **Step 11: Check the two skips**
+
+```bash
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET "$B/dbg/tests/test_zero_extent"; echo "x11=$?"
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY "$B/dbg/tests/test_zero_extent"; echo "none=$?"
+```
+
+Expected: `SKIP: an X11 window has a fixed extent, so the zero extent runs on Wayland only.` and `x11=77`. Then `Cannot connect to a Wayland or X11 display.` and `none=77`. When the first call prints `Cannot connect` instead of the `SKIP:` line, X11 is not reachable from this session: stop and report, because the third mutant of step 12 needs it.
+
+- [ ] **Step 12: Prove that each assertion can fail**
+
+Run each call from `$W`, each in its own Bash call with a 600000 ms timeout:
+
+```bash
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_zero_extent >/dev/null && $B/dbg/tests/test_zero_extent" \
+    --expect '^FAIL: acquire returns an empty frame at a zero extent' \
+    --edit src/NoGraphicsAPI.cpp 'swapchain->handle && swapchain->width != 0 && swapchain->height != 0' 'swapchain->handle != VK_NULL_HANDLE'
+```
+
+```bash
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_zero_extent >/dev/null && $B/dbg/tests/test_zero_extent" \
+    --expect '^FAIL: acquire after a zero extent returns a frame of the restored extent' \
+    --edit src/NoGraphicsAPI.cpp $'swapchain.height = 0;\n        swapchain.recreate_required = true;' \
+           $'swapchain.height = 0;\n        swapchain.recreate_required = false;'
+```
+
+```bash
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_zero_extent >/dev/null || exit 1; env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET $B/dbg/tests/test_zero_extent; test \$? -eq 77" \
+    --expect '^FAIL: acquire returns an empty frame at a zero extent' \
+    --edit tests/zero_extent_linux_test.cpp 'if (!native.wayland_surface)' 'if (false)'
+```
+
+Expected: the first line of each call is `KILLED`.
+- The first mutant lets `acquire` go on with the old swapchain at a zero extent, so the frame has a render view.
+- The second mutant leaves `recreate_required` false after the zero extent. The restored extent equals the extent of the last swapchain, so `acquire` sees no change and returns the old swapchain with its zero width. The two-line old text is unique: `swapchain.recreate_required = true;` alone also occurs in `get_drawable_extent`.
+- The third mutant removes the X11 skip. The X11 surface has a fixed extent of 256x192, so the zero extent gives a full frame. Its control run passes because the test exits 77 on X11.
+
+`SURVIVED` or `WRONG REASON` is a finding: stop and report the output. A `SURVIVED` of the third call means that the X11 surface of this machine has no fixed extent.
+
+- [ ] **Step 13: Run the test in a Release build**
+
+```bash
+cmake -S "$W" -B "$B/rel" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_zero_extent > "$B/rel.build" 2>&1; echo build=$?
+ctest --test-dir "$B/rel" -R '^test_zero_extent$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `cfg=ok`, `build=0`, one `Passed` line of `test_zero_extent`, and `100% tests passed, 0 tests failed out of 1`.
+
+- [ ] **Step 14: Commit the test**
+
+```bash
+cd "$W"
+git status --porcelain
+git add tests/zero_extent_linux_test.cpp tests/CMakeLists.txt
+git commit -m "test(wsi): check acquire at a zero extent of a Wayland LinuxWindow (<task bead>)" \
+  -m "test_zero_extent opens upstream's test window, sets LinuxWindow::extent to 0x0 twice and expects an empty
+SwapchainFrame each time. It then restores the first extent and expects a frame of that size, so the swapchain must
+be rebuilt although its size did not change. An X11 window has a fixed extent, so the test exits 77 on X11 and
+when no window opens. Ported from linux-wsi bfdbad3 (nga-col.28), which tested the same case through the WSI callbacks."
+git rev-list --count petafab..linux-wsi
+```
+
+Add the attribution lines of your session as the last `-m` paragraph. Expected: the status lists `?? tests/zero_extent_linux_test.cpp` and ` M tests/CMakeLists.txt` and nothing else, then the count `2`. Before: `1`.
+
+- [ ] **Step 15: Check the acceptance criteria on the branch**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI
+git merge-base --is-ancestor petafab linux-wsi; echo "anc=$?"
+git rev-list --count petafab..linux-wsi
+git rev-parse --short 'pre-wsi-sync/linux-wsi^{commit}'
+git diff petafab linux-wsi -- include/ | wc -l
+git diff -U0 petafab linux-wsi | grep -E '^[-+][^-+]' | grep -cE 'create_surface|drawable_extent|wsi_user|instance_extension'
+git diff --stat petafab linux-wsi
+git log --format=%s petafab..linux-wsi
+```
+
+Before, on the old tip (`pre-wsi-sync/linux-wsi` in place of `linux-wsi`): `anc=1`, `12`, `72` lines of header diff, and `77` callback lines. After: `anc=0`, `2`, `bfdbad3`, `0`, `0`, a stat of the three files of `Files` and nothing else, and the two subjects of steps 14 and 7, newest first.
+
+- [ ] **Step 16: Clean up and record**
+
+```bash
+tmp-rm "$B"
+git -C "$W" status --porcelain
+git rev-parse linux-wsi
+```
+
+Expected: no status line and the tip sha. Append to the bd task notes: the outputs of steps 3, 5, 6, 10, 11, 12, 13 and 15, the tip sha, the CTest name `test_zero_extent` for the gate of Task 10, and this line for the close of nga-col.50: "fixed by the first `linux-wsi` commit of this task, no automated test, the detector is review". Record each retired commit of the old topic with the outcome that the table of the spec section "New topic `linux-wsi`" gives, so that Task 10 can copy them into its `CLAUDE.md` commit.
 
 ---
 
