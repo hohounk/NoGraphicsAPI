@@ -18,21 +18,18 @@ gains new commits only.
 | Branch | Role | On an upstream sync |
 |---|---|---|
 | `main` | Mirror of `upstream/main` | Fast-forward only. No fork commits. |
-| `petafab` | Mirror of `upstream/petafab`. Base of the queue. | Fast-forward only. No fork commits. |
-| `upstream-test-fixes` | Fixes of upstream tests that fail on `petafab` (nga-col.45), and of `test_shader_install` under the linker dependency file of CMake (nga-col.46) | Replay its commits onto `petafab`. Drop a commit that upstream has fixed in the meantime. |
-| `linux-wsi` | Linux WSI callbacks, validation forwarding | Replay its code commits onto `petafab`. |
-| `device-lost` | Lost-device reports from submit and the waits | Replay its commits onto `petafab`. |
-| `presentation-device-lost` | Tests that need both `linux-wsi` and `device-lost` | Recreate by merging those two replayed topics, then replay its own commits. |
+| `petafab` | Mirror of `upstream/petafab`, at `ee7545d` or newer: Linux presents through upstream's `LinuxWindow`. Base of the queue. | Fast-forward only. No fork commits. |
+| `device-lost` | Lost-device reports from submit, the waits and the present fences, with the window test `test_device_lost_present` | Replay its commits onto `petafab`. |
+| `validation-forwarding` | `DeviceDesc::validation`, and validation messages forwarded to the error callback | Replay its commits onto `petafab`. |
+| `linux-wsi` | The nga-col.50 fix in the swapchain code, and the zero-extent window test `test_zero_extent` on `LinuxWindow` (nga-col.28) | Replay its commits onto `petafab`. |
 | `pr/16-device-diagnostics` | Upstream PR #16, frozen at `a48f70e` | Does not move. Not a queue entry. Moves only when the owner takes a newer PR head. |
-| `pr/16-fixes` | The PR #16 carry and the local fixes to it | Replay the PR's code commits and the local fixes onto `petafab`. The frozen branch is not an ancestor of the result. |
-| `presentation-pr/16` | Tests that need both `linux-wsi` and `pr/16-fixes` | Recreate by merging those two replayed topics, then replay its own commits. |
+| `pr/16-fixes` | The PR #16 carry and the local fixes to it, with the window test `test_swapchain_maintenance_ext` | Replay the PR's code commits and the local fixes onto `petafab`. The frozen branch is not an ancestor of the result. |
 | `clang-warnings` | Fixes for clang warnings on upstream lines under the gate flags (nga-col.2, nga-col.3) | Replay its commits onto `petafab`. Drop a commit that upstream has fixed in the meantime. |
 | `debug-utils` | Object names and command labels through `VK_EXT_debug_utils`, in every build (nga-col.6, nga-col.8) | Replay its commits onto `petafab`. |
 | `surface-formats` | One query of the surface formats, so a short driver list does not fail the swapchain setup (nga-col.5) | Replay its commits onto `petafab`. |
 | `calibrated-timestamps` | `calibrate_timestamps`: paired GPU ticks and CPU nanoseconds through `VK_KHR_calibrated_timestamps` and Metal `sampleTimestamps` (nga-col.7) | Replay its commits onto `petafab`. |
 | `feature/nga-col.57-fragment-barycentric` | Required `VK_KHR_fragment_shader_barycentric`, `fragmentShaderBarycentric` and `geometryShader` (nga-col.57). Cut from `calibrated-timestamps`, because both topics change the size of `enabled_device_extensions`. | Replay its commits onto the replayed `calibrated-timestamps`. |
-| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only (nga-col.16) | Replay its commits onto `petafab`. |
-| `presentation-imgui` | The SDL3 ImGui example, which needs both `linux-wsi` and `imgui-backend` (nga-col.16) | Recreate by merging those two replayed topics, then replay its own commits. |
+| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only, and the SDL3 ImGui example on a `LinuxWindow` (nga-col.16) | Replay its commits onto `petafab`. |
 | `plans` | Orphan branch with the specs and plans of the fork topics, in the worktree `.worktrees/plans` (nga-col.23) | Does not move. Not a queue entry. Never merges into a topic or `integration`. |
 | `integration` | **Every consumer pins a commit SHA of this branch** | Rebuild from the new `petafab` by `--no-ff` merges of the queue, plus `CLAUDE.md` commits. The previous tip is tagged before the branch moves. |
 
@@ -92,37 +89,49 @@ gains new commits only.
 ## Gate
 
 Run after each merge into `integration` and at every sync, from the root of
-this checkout:
+this checkout, in a session with `WAYLAND_DISPLAY` set:
 
 ```bash
+test -n "$WAYLAND_DISPLAY" || echo "NO WAYLAND_DISPLAY: the window tests skip, and the gate fails"
 B=$(mktemp -d /tmp/nga-gate.XXXX)
 F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+W=(test_zero_extent test_device_lost_present test_swapchain_maintenance_ext)
+R=(test_startup_failures test_debug_utils "${W[@]}")
 cmake -S . -B "$B/suite" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > "$B/suite.cfg" 2>&1 \
   && cmake --build "$B/suite" > "$B/suite.build" 2>&1 \
-  && timeout -k 5 540 ctest --test-dir "$B/suite" --timeout 120 > "$B/suite.ctest" 2>&1; echo "suite=$?"
+  && timeout -k 5 540 ctest --test-dir "$B/suite" --timeout 120 --no-tests=error > "$B/suite.ctest" 2>&1; echo "suite=$?"
 cmake -S . -B "$B/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 \
-  && cmake --build "$B/rel" --target test_startup_failures test_debug_utils > "$B/rel.build" 2>&1 \
-  && timeout -k 5 300 ctest --test-dir "$B/rel" -R '^test_(startup_failures|debug_utils)' --timeout 120 > "$B/rel.ctest" 2>&1; echo "release=$?"
+  && cmake --build "$B/rel" --target "${R[@]}" > "$B/rel.build" 2>&1 \
+  && timeout -k 5 300 ctest --test-dir "$B/rel" -R "^($(IFS='|'; echo "${R[*]}"))" --timeout 120 --no-tests=error > "$B/rel.ctest" 2>&1; echo "release=$?"
 cmake -S . -B "$B/ex" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON > "$B/ex.cfg" 2>&1
-cmake --build "$B/ex" -- -k 0 > "$B/ex.build" 2>&1; grep '^FAILED:' "$B/ex.build"
+cmake --build "$B/ex" -- -k 0 > "$B/ex.build" 2>&1; echo "examples=$?"; grep '^FAILED:' "$B/ex.build"
+echo "example executables: $(find "$B/ex/examples" -type f -perm -u+x -name 'example_*' | wc -l)"
+for t in test_presentation "${W[@]}"; do grep -Eq "Test +#[0-9]+: $t \.+ +Passed" "$B/suite.ctest" || echo "MISSING: $t in the suite"; done
+for t in "${R[@]}"; do grep -Eq "Test +#[0-9]+: $t \.+ +Passed" "$B/rel.ctest" || echo "MISSING: $t in Release"; done
 grep -E 'tests passed|Failed|\*\*\*' "$B/suite.ctest" "$B/rel.ctest"
 tmp-rm "$B"
 ```
 
-The gate passes when `suite=0`, `release=0`, and the only `FAILED:` line
-names `example_window_win32.cpp.o`. The examples use a Win32 window on every
-platform except Apple, so on Linux only that file fails, and every other
-example source still compiles. Any other `FAILED:` line fails the gate. On
-Linux a missing `FAILED:` line also fails the gate: it means that the
-examples step did not build at all.
+The gate passes when `suite=0`, `release=0` and `examples=0`, with no
+`FAILED:` line, at least one example executable, and no `MISSING:` line.
+`W` names the window tests of the fork, and a topic that adds one adds its
+name there. A window test that skips prints no `Passed` line, so it fails
+the gate: `test_zero_extent` runs on Wayland only, and the window tests
+exist only when the configure finds Xlib, or wayland-client with
+wayland-scanner and wayland-protocols (`cmake/NoGraphicsAPILinuxWindow.cmake`).
+Without them, `NoGraphicsAPI_linux_window` and every window test vanish with
+no error. `--no-tests=error` fails a `ctest` call that selects no test. The
+examples build on Linux with `example_window_linux.cpp`, so no example
+source fails.
 
 The suite and the examples configure fetch imgui from GitHub. For an offline Gate, add
 `-DFETCHCONTENT_SOURCE_DIR_IMGUI=<a v1.93.0-docking checkout>` to `F`. The examples build
 needs SDL3 with its CMake config package for `example_imgui`.
 
 The Release run exists because `assert_vk` is a no-op under `NDEBUG`, and the
-first build has no `CMAKE_BUILD_TYPE`. `test_debug_utils` runs there too,
-because `VK_EXT_debug_utils` must stay on in builds with `NDEBUG`.
+first build has no `CMAKE_BUILD_TYPE`, so the window tests of `W` run there
+too. `test_debug_utils` runs there, because `VK_EXT_debug_utils` must stay
+on in builds with `NDEBUG`.
 
 The upstream test `test_command_context` fails sometimes ("Timestamp readback
 failed in batch 3"), also without the fork commits. If it is the only
@@ -148,29 +157,33 @@ it here.
    upstream rewrote it: stop and ask the owner.
 2. Tag the current `integration` tip as `pins/integration-<sha>` before the
    branch moves. The tag is what keeps already-published pins fetchable.
-3. Replay the queue onto the new `petafab`, in this order: `upstream-test-fixes`, `device-lost`,
-   `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`, then recreate
-   `presentation-device-lost`, `presentation-pr/16` and `presentation-imgui`. Replay code commits. Drop a commit whose tree change
+3. Replay the queue onto the new `petafab`, in this order: `device-lost`,
+   `validation-forwarding`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`,
+   `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`. Replay code commits. Drop a commit whose tree change
    cancels out, such as a `CLAUDE.md` edit on a topic that does not carry
    that file. Resolve conflicts by the adaptation rule above. Record each
    resolution and its reason in the commit or merge message.
 4. Replace `integration` with the new `petafab`. Merge the queue branches with
    `--no-ff` in the same order. Run the gate.
+   No topic holds the code of another, apart from the branch that is cut from
+   a topic, so two topics can conflict only in the merge into `integration`.
+   Before the merges, run `git merge-tree --write-tree --name-only <a> <b>` for
+   each pair of topics: it exits 1 on a conflict and names the files. Resolve
+   such a conflict on the later topic of the pair, in its worktree: a commit
+   there moves its lines away from the lines of the earlier topic, as
+   `validation-forwarding` does for `device-lost` and `debug-utils`. When the
+   two changes cannot be moved apart, cut the later topic from the earlier one,
+   as `feature/nga-col.57-fragment-barycentric` is cut from
+   `calibrated-timestamps`. Each merge message names each such conflict, the
+   commit that holds its resolution and the reason. A merge into `integration`
+   that still conflicts is aborted with `git merge --abort`, never resolved
+   there (nga-col.33).
    This clone has `rerere.enabled`, and `gc.rerereResolved` is 3650 days. git
-   replays a recorded resolution of a joint between two topics. The merge of
-   `linux-wsi` conflicts with `device-lost` and takes the resolution of the
-   merge in `presentation-device-lost`. The merge of
-   `presentation-device-lost` conflicts in the lines that its own commits
-   change. Its result equals `git merge-tree --merge-base=<the topic's merge
-   of device-lost into linux-wsi> HEAD presentation-device-lost`. Do not take
-   the topic side with `--theirs`: that drops a line that another topic on
-   `integration` changed in the same block. `main()` of
-   `tests/startup_failures_test.cpp` from ffe55ac is a joint that no single
-   topic holds (nga-col.33). After each merge,
-   `git rerere status` must print nothing. Check the replayed file against the
-   merge message of the previous joint before the commit. The `rr-cache` is
-   local to this clone and has no backup. When it is lost, the merge message
-   holds the resolution.
+   replays a recorded resolution of an earlier replay. Check each file that
+   rerere resolved against `git diff petafab -- <file>` before the commit. A
+   resolution that brings back an API that `petafab` removed is wrong: run
+   `git rerere forget <file>` and resolve by hand. After each merge and each
+   replayed commit, `git rerere status` must print nothing.
 5. Consumers move their pin to the new `integration` SHA.
 6. Remove the scratch worktrees of the sync. For each one, make sure that
    `git -C <worktree> status --porcelain` prints nothing. Then run
