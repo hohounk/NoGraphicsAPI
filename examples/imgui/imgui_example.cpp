@@ -123,6 +123,10 @@ int main()
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
         ImGui::ShowDemoWindow();
+        ImGui::Begin("Window size");
+        ImGui::Text("Window %d x %d pixels, swapchain %u x %u", width, height, swapchain.extent.x, swapchain.extent.y);
+        if (ImGui::Button("SDL_SetWindowSize(900, 600)")) SDL_SetWindowSize(window, 900, 600);
+        ImGui::End();
         ImGui::Render();
         ImDrawData* draw_data = ImGui::GetDrawData();
 
