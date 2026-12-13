@@ -2478,8 +2478,8 @@ No commit: the two rebases rewrote the branches, and every replayed commit keeps
 
 ### Task 7: Replay `surface-formats`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branch `surface-formats` holds its commits on top of `petafab`, adapted to the swapchain code of `f45c288`.
 
@@ -2489,9 +2489,11 @@ No commit: the two rebases rewrote the branches, and every replayed commit keeps
 - Every test that `pre-wsi-sync/surface-formats` added passes in a Debug build, and a window test that the task adds also passes in a Release build. A test of that topic that needed the callbacks uses upstream's test window, inside `if(TARGET NoGraphicsAPI_linux_window)`, or is dropped with the reason.
 - `test_presentation` of upstream passes in a Debug build of the topic under Wayland.
 
-**Files (expected):**
-- Modify: `src/NoGraphicsAPI.cpp` (through the rebase)
-- Modify: the test files of the `surface-formats` commits (through the rebase)
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (replay of `d51bf6c` and `347f981`. The stop at `347f981` is resolved in step 3.)
+- Modify: `tests/startup_failures_test.cpp` (replay of all three commits. Step 3 adapts the capacity case at the stop of `347f981`.)
+
+No other file changes. `tests/CMakeLists.txt` stays as `petafab` has it: the task adds no window test (see below).
 
 **Interfaces:**
 - Consumes: branch `petafab` and tag `pre-wsi-sync/surface-formats` (source: Task 1 Produces).
@@ -2499,7 +2501,285 @@ No commit: the two rebases rewrote the branches, and every replayed commit keeps
 
 **Assumptions:**
 - A1: `f45c288` changed swapchain code that `surface-formats` touches, so the rebase conflicts there (source: spec, "The other topics").
+  - absorbed: the rebase stops once, at `347f981`, in the constants block of `src/NoGraphicsAPI.cpp`, and not in `recreate_swapchain`. `f45c288` raised `max_surface_formats` from 64 to 256 with a comment, and `347f981` adds `max_surface_format_queries` below the old line. The format query of `recreate_swapchain` on `petafab` is still the count-then-fill pair of the old base, so `d51bf6c` and `1b8c1b5` replay with no conflict (trial below). The raise to 256 also breaks one test case with no textual conflict: the case "more formats than the wrapper holds reject the surface" asks for 65 formats, which now fit. Step 3 adapts it to `gpu::max_surface_formats + 1` at the stop of `347f981`.
 - A2: the worktree `.worktrees/surface-formats` is clean (source: `git worktree list`, 2026-12-13).
+
+**What the trial showed** (detached scratch worktree, rerere off, 2026-12-13, against `petafab` `ee7545d`):
+- `git rebase petafab` of `pre-wsi-sync/surface-formats` replays `d51bf6c` and `1b8c1b5` with no conflict and stops at `347f981` with one conflict block in `src/NoGraphicsAPI.cpp`: `petafab`'s `constexpr uint32 max_surface_formats = 256; // Wayland exposes many format and color space pairs.` against the commit's `max_surface_formats = 64;` plus `max_surface_format_queries = 3;`. The resolution keeps `petafab`'s line and adds `max_surface_format_queries` below it (adaptation rule).
+- On `petafab` the test stub `test_vkGetPhysicalDeviceSurfaceFormatsKHR` of `d51bf6c` writes 65 entries into the 256-entry array and returns `VK_SUCCESS`, so the capacity case fails: `FAIL: more formats than the wrapper holds reject the surface []`, `1 failures`. The trial measured this at the replayed `d51bf6c` and at the replayed `1b8c1b5`. The adapted case asks for `gpu::max_surface_formats + 1`, as the test already reads `gpu::max_device_extensions`, so it follows the next change of the capacity. Those two replayed commits keep the case at 65 and stay red on it: a commit that the rebase applies with no stop cannot change without an interactive rebase (Repository notes). The message of the adapted commit says so.
+- The result: `src/NoGraphicsAPI.cpp` holds one call of `vkGetPhysicalDeviceSurfaceFormatsKHR(`, in `recreate_swapchain`, outside any `#if` (`petafab`: two calls, count then fill). `test_startup_failures` passed in a Debug and a Release build with 0 warnings, and `test_presentation` passed in the Debug build under Wayland. Both mutants of step 6 were `KILLED`. `git merge-tree` of the result was clean against `validation-forwarding`, `linux-wsi`, `device-lost`, `pr/16-fixes`, `clang-warnings` and `debug-utils` as they stood on 2026-12-13.
+
+**nga-col.5 on both paths.** `recreate_swapchain` is the one swapchain setup of the Vulkan backend. `create_device` creates the `VkSurfaceKHR` under `#if defined(_WIN32)` (`vkCreateWin32SurfaceKHR`) or `#elif defined(__linux__)` (`LinuxWindow`), and every later step goes through `recreate_swapchain`, which no `#if` encloses. So the one query covers the `LinuxWindow` path and the Win32 path. The Linux path is compiled and run here. The Win32 path is adapted by reading and is not compiled: this host has no Win32 toolchain. Step 4 checks the call count and the preprocessor nesting.
+
+**No window test.** The topic's only test, `surface_format_failures` in `test_startup_failures`, stubs the format and capabilities queries on a headless device. It never used the callbacks, so it stays where it is. The real `LinuxWindow` swapchain setup is what `test_presentation` runs, and step 5 runs it. A fork window test would repeat that check, which the Global Constraints forbid. So this task produces no window test and no CTest name, `tests/CMakeLists.txt` is unchanged, and Task 10 names no fork window test of Task 7 in the gate.
+
+The rebase runs with `-c rerere.enabled=false`, as in Task 5: the stop is a conflict with the new base, so nothing in the `rr-cache` applies, and step 3 checks the conflict block that it sees. A commit made during a stopped rebase takes the committer as author and date, so step 3 passes `--author` and `--date` of `347f981`.
+
+This task writes one new assertion value, the adapted capacity case. Its RED value is the run with the old value 65, which the first mutant of step 6 restores. The second mutant proves that the query count check of nga-col.5 is live on the replayed code.
+
+Each step sets its own variables, because the shell of one Bash call does not reach the next one. Step 5 writes the path of the scratch build directory to a file in the git dir of the worktree, and later steps read it back.
+
+- [ ] **Step 1: Check the worktree and record the old state**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$M/.worktrees/surface-formats
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$M" rev-parse 'pre-wsi-sync/surface-formats^{commit}' surface-formats
+git -C "$M" merge-base --is-ancestor petafab surface-formats; echo "anc=$?"
+git -C "$M" rev-list --count 0e1ef38..surface-formats
+git -C "$M" rev-parse --short petafab
+git -C "$M" show petafab:src/NoGraphicsAPI.cpp | grep -c 'vkGetPhysicalDeviceSurfaceFormatsKHR('
+git -C "$M" show petafab:tests/startup_failures_test.cpp | grep -c 'surface_format_failures('
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+```
+
+Expected: no status line, then `surface-formats`. Then `347f9818051afdc9eaa35955598c218c8e8b2101` twice. `anc=1` (before; step 4 prints `0`). `3`. `ee7545d`. `2`: `petafab` counts the surface formats and then fills them (before; step 4 prints `1`). `0`: `petafab` has no surface format test. Last, `wayland=<name>`. When a status line prints, the two shas differ, or `petafab` is not `ee7545d`, stop and report: the trial of this task ran against that state. Without `wayland=`, stop: the Global Constraints require a session with `WAYLAND_DISPLAY`.
+
+- [ ] **Step 2: Start the rebase**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+git -c rerere.enabled=false rebase petafab 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+grep -cE '^(<<<<<<<|>>>>>>>) ' src/NoGraphicsAPI.cpp
+git diff --cached --name-only
+```
+
+Expected: `Could not apply 347f981... # fix(vulkan): query the surface formats again when the requested pair is absent`, `rebase=1`, `347f981`, `src/NoGraphicsAPI.cpp`, `2` (one conflict block), then `src/NoGraphicsAPI.cpp` and `tests/startup_failures_test.cpp`: the test part of `347f981` applied with no conflict and is staged. `d51bf6c` and `1b8c1b5` replayed before the stop with no conflict. A stop at another commit, another file, or another count means the tree changed since the trial: stop and report, and leave the rebase as it is.
+
+- [ ] **Step 3: Resolve `347f981`, adapt the capacity case, and finish the rebase**
+
+`petafab` raised `max_surface_formats` to 256 and gave it a comment. Keep `petafab`'s line and add `max_surface_format_queries` below it. Then the capacity case: with 256 entries, 65 formats fit, so the case asks for one more format than the wrapper holds. The script checks both sides of the block and the old case line before it writes.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+python3 - <<'EOF'
+import re
+
+
+def resolve(path, ours, theirs, result):
+    text = open(path).read()
+    blocks = list(re.finditer(r'<<<<<<< [^\n]*\n(.*?)(?:\|\|\|\|\|\|\| [^\n]*\n.*?)?=======\n(.*?)>>>>>>> [^\n]*\n', text, re.S))
+    assert len(blocks) == 1, f'{path}: {len(blocks)} conflict blocks, expected 1'
+    block = blocks[0]
+    assert block.group(1) == ours, f'{path}: unexpected petafab side:\n{block.group(1)}'
+    assert block.group(2) == theirs, f'{path}: unexpected commit side:\n{block.group(2)}'
+    open(path, 'w').write(text[:block.start()] + result + text[block.end():])
+    print(f'resolved {path}')
+
+
+capacity = 'constexpr uint32 max_surface_formats = 256; // Wayland exposes many format and color space pairs.\n'
+queries = 'constexpr uint32 max_surface_format_queries = 3;\n'
+resolve('src/NoGraphicsAPI.cpp', capacity, 'constexpr uint32 max_surface_formats = 64;\n' + queries, capacity + queries)
+
+path = 'tests/startup_failures_test.cpp'
+text = open(path).read()
+old = '        {.counts = {65, 65}, .error = gpu::Error::unsupported, .message = "more formats than the wrapper holds reject the surface"},\n'
+new = ('        {.counts = {gpu::max_surface_formats + 1, gpu::max_surface_formats + 1}, .error = gpu::Error::unsupported,\n'
+       '            .message = "more formats than the wrapper holds reject the surface"},\n')
+assert text.count(old) == 1, f'{path}: {text.count(old)} capacity cases, expected 1'
+open(path, 'w').write(text.replace(old, new))
+print(f'adapted {path}')
+EOF
+grep -cE '^(<<<<<<<|>>>>>>>) ' src/NoGraphicsAPI.cpp
+grep -cF '{.counts = {65, 65}' tests/startup_failures_test.cpp
+grep -cF '{.counts = {gpu::max_surface_formats + 1, gpu::max_surface_formats + 1}' tests/startup_failures_test.cpp
+```
+
+Expected: `resolved src/NoGraphicsAPI.cpp` and `adapted tests/startup_failures_test.cpp`, then `0` (step 2: `2`), `0` (before: `1`) and `1` (before: `0`). An `AssertionError` names the part that differs from the trial: stop and report it.
+
+Write the message: the original message plus one paragraph (Global Constraints). `347f981` ends with a `Bead:` trailer and an attribution paragraph, so the new paragraph goes before `Bead: nga-col.13`. Replace `<task bead>` in the command with the id of this task:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+G=$(git rev-parse --absolute-git-dir)
+git log -1 --format=%B 347f981 > "$G/nga-wsi-sync-msg"
+python3 - "$G/nga-wsi-sync-msg" '<task bead>' <<'EOF'
+import sys
+
+path, bead = sys.argv[1], sys.argv[2]
+assert bead and '<' not in bead, 'pass the id of this task'
+message = open(path).read().rstrip('\n') + '\n'
+anchor = '\nBead: nga-col.13\n'
+assert message.count(anchor) == 1, 'Bead trailer not found'
+paragraph = (f'\nReplayed onto petafab ee7545d ({bead}). Resolved src/NoGraphicsAPI.cpp:\n'
+             'upstream f45c288 raises max_surface_formats to 256 for Wayland, so the\n'
+             'resolution keeps that line with its comment and adds\n'
+             'max_surface_format_queries below it. Adapted\n'
+             'tests/startup_failures_test.cpp: the case that overflows the capacity\n'
+             'asked for 65 formats, which now fit, so it asks for\n'
+             'gpu::max_surface_formats + 1. The two replayed commits before this one\n'
+             'still ask for 65, and test_startup_failures fails that case there.\n')
+open(path, 'w').write(message.replace(anchor, paragraph + anchor))
+EOF
+diff <(git log -1 --format=%B 347f981 | head -n 19) <(head -n 19 "$G/nga-wsi-sync-msg"); echo "same=$?"
+grep -c '^Replayed onto petafab ee7545d (' "$G/nga-wsi-sync-msg"
+tail -n 2 "$G/nga-wsi-sync-msg"
+```
+
+Expected: `same=0`: the first 19 lines equal the original message up to the empty line before its trailer. `1` (the original holds `0`). Then the last two lines of the original, `Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>` and `Claude-Session: https://claude.ai/code/session_01LDdYKBwovNZdWHgvNYQa1a`. An `AssertionError` that asks for the id means that `<task bead>` was not replaced.
+
+Then append the attribution lines that your session carries to the end of `$G/nga-wsi-sync-msg`, on the lines right below `Claude-Session: https://claude.ai/code/session_01LDdYKBwovNZdWHgvNYQa1a`, in the same paragraph. Then commit and finish:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+G=$(git rev-parse --absolute-git-dir)
+git add src/NoGraphicsAPI.cpp tests/startup_failures_test.cpp
+git -c rerere.enabled=false commit -q -F "$G/nga-wsi-sync-msg" --author="$(git log -1 --format='%an <%ae>' 347f981)" --date="$(git log -1 --format=%aI 347f981)"; echo "commit=$?"
+git log -1 --format='%an|%aI|%s'
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git status --porcelain
+rm "$G/nga-wsi-sync-msg"
+```
+
+Expected: `commit=0`, `hohounk|2026-10-26T10:53:16+02:00|fix(vulkan): query the surface formats again when the requested pair is absent`, then `Successfully rebased and updated refs/heads/surface-formats.`, `continue=0`, and no status line. The pre-commit hook rejects staged conflict markers: if it does, stop and report.
+
+- [ ] **Step 4: Check the replayed `surface-formats`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab surface-formats; echo "anc=$?"
+git -C "$M" rev-list --count petafab..surface-formats
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/surface-formats surface-formats | grep -E '^[0-9]+: '
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/surface-formats surface-formats | grep -cE '^    [-+][-+]'
+git -C "$M" diff --stat petafab surface-formats
+git -C "$M" show surface-formats:src/NoGraphicsAPI.cpp | grep -cF 'constexpr uint32 max_surface_formats = 256; // Wayland exposes many format and color space pairs.'
+git -C "$M" show surface-formats:src/NoGraphicsAPI.cpp | grep -c 'max_surface_formats = 64;'
+git -C "$M" show surface-formats:src/NoGraphicsAPI.cpp | python3 -c '
+import re, sys
+stack, calls = [], []
+for number, line in enumerate(sys.stdin.read().split("\n"), 1):
+    stripped = line.lstrip()
+    if re.match(r"#\s*(if|ifdef|ifndef)\b", stripped): stack.append(stripped)
+    elif re.match(r"#\s*endif\b", stripped): stack.pop()
+    if line.startswith("Error recreate_swapchain(Swapchain& swapchain) noexcept") and not line.endswith(";"): start = number
+    if "vkGetPhysicalDeviceSurfaceFormatsKHR(" in line: calls.append((number, list(stack)))
+print(f"calls={len(calls)}")
+for number, open_ifs in calls: print(f"in recreate_swapchain={number > start} open #if={open_ifs}")
+'
+git -C "$M" rev-parse 'pre-wsi-sync/surface-formats^{commit}'
+```
+
+Expected: `anc=0` (step 1 printed `1`). `3`. The three range-diff lines, with the new shas in place of `<new>`:
+
+```
+1:  d51bf6c = 1:  <new> fix(vulkan): query the surface formats with one call
+2:  1b8c1b5 = 2:  <new> test(vulkan): move the surface format test next to the command failures
+3:  347f981 ! 3:  <new> fix(vulkan): query the surface formats again when the requested pair is absent
+```
+
+Then `3`: the changed patch lines of `347f981` are the old case line at 65 and the two new lines of the adapted case. The constant line shows as a changed context line and is not counted. A count above `3` means that the rebase changed more code: stop and report the range-diff. Then `src/NoGraphicsAPI.cpp | 36`, `tests/startup_failures_test.cpp | 68` and `2 files changed, 85 insertions(+), 19 deletions(-)`. Then `1` and `0` (the old tag holds `0` and `1`): `petafab`'s capacity stays. Then `calls=1` (step 1 printed `2` for `petafab`) and `in recreate_swapchain=True open #if=[]`: the one query sits in the swapchain setup that the `LinuxWindow` and the Win32 path share. Last, `347f9818051afdc9eaa35955598c218c8e8b2101`: the tag still holds the old tip.
+
+- [ ] **Step 5: Build the replay and run its tests under Wayland**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+echo "$B" > "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/dbg" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_startup_failures test_presentation > "$B/dbg.build" 2>&1; echo build=$?
+grep -c 'warning:' "$B/dbg.build"
+ctest --test-dir "$B/dbg" -R '^test_(presentation|startup_failures)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|Skipped'
+"$B/dbg/tests/test_startup_failures" 2>&1 | grep -E '^FAIL|failures$'; echo "rc=${PIPESTATUS[0]}"
+grep -c '^    surface_format_failures(device);' "$W/tests/startup_failures_test.cpp"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, `0` warnings, then two `Passed` lines, `test_presentation` and `test_startup_failures`, and `100% tests passed, 0 tests failed out of 2`. Then `Startup failure returns and cleanup: 0 failures` with no `FAIL:` line, and `rc=0`. Last, `1`: `main` calls the surface format test (step 1 printed `0` for `petafab`). A `***Skipped` or `Failed` line fails the step (Global Constraints): `test_presentation` presents on this machine under Wayland (trial of 2026-12-13). When `build` is not 0 because the target `test_presentation` is unknown, the configure found neither Xlib nor Wayland: read `$B/dbg.cfg` and report.
+
+- [ ] **Step 6: Prove that the adapted case and the query count check can fail**
+
+Run each call in its own Bash call with a 600000 ms timeout. The first mutant puts back the old value 65: it is the RED value of the adaptation of step 3. The second mutant lets the loop query three times when the first list already holds the pair, which nga-col.5 forbids.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures >/dev/null && $B/dbg/tests/test_startup_failures" \
+    --expect '^FAIL: more formats than the wrapper holds reject the surface' \
+    --edit tests/startup_failures_test.cpp '{.counts = {gpu::max_surface_formats + 1, gpu::max_surface_formats + 1}' '{.counts = {65, 65}'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_startup_failures >/dev/null && $B/dbg/tests/test_startup_failures" \
+    --expect '^FAIL: the surface format query count matches the case' \
+    --edit src/NoGraphicsAPI.cpp 'query < max_surface_format_queries && !format_supported;' 'query < max_surface_format_queries;'
+```
+
+Expected: the first line of each call is `KILLED`. The first prints `FAIL: more formats than the wrapper holds reject the surface []`, and the second prints `FAIL: the surface format query count matches the case []` three times, once per case that finds its pair before the last query. `SURVIVED` or `WRONG REASON` is a finding: stop and report. Any exit 2 verdict follows `writing-plans` § Remember: `CONTROL RED` means step 5 did not leave a green build, and `RUNNING` or `JOURNAL EXISTS` says what to do with the lock. After both calls, `git -C "$W" status --porcelain` prints nothing.
+
+- [ ] **Step 7: Run `test_startup_failures` in a Release build**
+
+The gate runs `test_startup_failures` in a Release build, where `assert_vk` is a no-op. Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"); echo "B=$B"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_startup_failures > "$B/rel.build" 2>&1; echo build=$?
+grep -c 'warning:' "$B/rel.build"
+ctest --test-dir "$B/rel" -R '^test_startup_failures$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|Skipped'
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, `0` warnings, one `Passed` line of `test_startup_failures` and `100% tests passed, 0 tests failed out of 1`.
+
+- [ ] **Step 8: Check the merges with the replayed topics**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+for b in validation-forwarding linux-wsi device-lost pr/16-fixes clang-warnings debug-utils; do
+    git -C "$M" merge-base --is-ancestor petafab "$b"; a=$?
+    git -C "$M" merge-tree --write-tree --name-only surface-formats "$b" > /dev/null; echo "$b ancestor=$a mt=$?"
+done
+```
+
+Expected: six lines, each with `ancestor=0 mt=0`: the replay merges clean with each topic that Tasks 2 to 6 replayed. This task adds no CMake registration, so it meets no registration of Tasks 3, 4 and 5. A line with `ancestor=1` names a topic that its own task has not replayed yet: record "not checked" for it, for Task 10. A line with `mt=1`: run `git -C "$M" merge-tree --write-tree --name-only surface-formats <branch>`, record the conflicting files and the hunks for Task 10, and do not resolve them here (Global Constraints).
+
+- [ ] **Step 9: Give the worktree a fresh compile database**
+
+`petafab` adds source files, so the ignored `build-clangd/` of the worktree names an old file list. Configure it again, as `CLAUDE.md` section "clangd" says. Run with a 600000 ms Bash timeout:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+L=$(mktemp -d /tmp/nga-wsi-sync.XXXX)
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$L/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+git status --porcelain
+tmp-rm "$L"
+```
+
+Expected: `clangd=0` and no status line. When the configure fails, run the block again without its last line, read `$L/clangd.cfg`, report, and remove `$L` with `tmp-rm`.
+
+- [ ] **Step 10: Clean up and record**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/surface-formats
+G=$(git -C "$W" rev-parse --absolute-git-dir)
+tmp-rm "$(cat "$G/nga-wsi-sync-build")"
+rm "$G/nga-wsi-sync-build"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse surface-formats
+```
+
+Expected: no status line, then the new tip. No commit beyond the rebase: the rebase rewrote the branch, and step 3 made the one adapted commit. Append to the bd task notes:
+
+- The tip, and the outputs of steps 4, 5, 6, 7 and 8.
+- Each old commit: `d51bf6c` and `1b8c1b5` replayed with no conflict and keep their messages. `347f981` adapted: `src/NoGraphicsAPI.cpp` resolved to keep `petafab`'s `max_surface_formats = 256` with its comment, plus `max_surface_format_queries`; `tests/startup_failures_test.cpp` asks for `gpu::max_surface_formats + 1` formats in the capacity case, because 65 now fit. No commit dropped.
+- The replayed `d51bf6c` and `1b8c1b5` still ask for 65 in the capacity case, so `test_startup_failures` fails that one case at those two commits (trial of 2026-12-13, and the first mutant of step 6). The tip is green. A commit that the rebase applies with no stop cannot change without an interactive rebase.
+- nga-col.5 on both paths: one `vkGetPhysicalDeviceSurfaceFormatsKHR(` call in `recreate_swapchain`, outside any `#if` (step 4). The `LinuxWindow` path is compiled and runs in `test_presentation` under Wayland (step 5). The Win32 path shares `recreate_swapchain` and was adapted by reading, not compiled: this host has no Win32 toolchain.
+- For Task 10: Task 7 adds no window test and no CTest name, because the topic's test never used the callbacks and `test_presentation` already runs the real swapchain setup. The merge-tree results of step 8, with any conflict or "not checked" line.
 
 ---
 
