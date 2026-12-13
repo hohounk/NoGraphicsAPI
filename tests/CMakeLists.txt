@@ -151,6 +151,20 @@ add_test(NAME test_render_continuation COMMAND test_render_continuation)
 set_tests_properties(test_render_continuation PROPERTIES
     SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
 
+set(barycentric_vertex_spv ${CMAKE_CURRENT_BINARY_DIR}/shaders/fragment_barycentric.vert.${NOGRAPHICSAPI_SHADER_EXTENSION})
+set(barycentric_fragment_spv ${CMAKE_CURRENT_BINARY_DIR}/shaders/fragment_barycentric.frag.${NOGRAPHICSAPI_SHADER_EXTENSION})
+NoGraphicsAPI_compile_slang(${barycentric_vertex_spv} ${CMAKE_CURRENT_SOURCE_DIR}/fragment_barycentric.slang vertexMain vertex)
+NoGraphicsAPI_compile_slang(${barycentric_fragment_spv} ${CMAKE_CURRENT_SOURCE_DIR}/fragment_barycentric.slang fragmentMain fragment)
+add_executable(test_fragment_barycentric fragment_barycentric_test.cpp ${barycentric_vertex_spv} ${barycentric_fragment_spv})
+NoGraphicsAPI_disable_exceptions(test_fragment_barycentric)
+target_link_libraries(test_fragment_barycentric PRIVATE NoGraphicsAPI::NoGraphicsAPI)
+target_compile_definitions(test_fragment_barycentric PRIVATE
+    NOGRAPHICSAPI_BARYCENTRIC_VERTEX_SPV="${barycentric_vertex_spv}"
+    NOGRAPHICSAPI_BARYCENTRIC_FRAGMENT_SPV="${barycentric_fragment_spv}")
+add_test(NAME test_fragment_barycentric COMMAND test_fragment_barycentric)
+set_tests_properties(test_fragment_barycentric PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+
 add_executable(test_command_addresses command_addresses_test.cpp ${continuation_vertex_spv} ${continuation_fragment_spv})
 NoGraphicsAPI_disable_exceptions(test_command_addresses)
 target_link_libraries(test_command_addresses PRIVATE NoGraphicsAPI::NoGraphicsAPI)
@@ -417,7 +431,7 @@ if(NOT APPLE)
 
     set(descriptor_buffer_tests test_barrier_batch test_command_addresses test_texture_copy test_texture_alias test_root_data test_task_shader test_render_continuation
         test_command_context test_timeline_retirement test_multithreading test_queue_families test_shader_abi)
-    list(APPEND descriptor_buffer_tests test_texture_views test_root_storage16)
+    list(APPEND descriptor_buffer_tests test_texture_views test_root_storage16 test_fragment_barycentric)
     if(WIN32)
         list(APPEND descriptor_buffer_tests test_presentation)
     endif()

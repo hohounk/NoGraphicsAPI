@@ -118,7 +118,8 @@ Intel Macs, Simulator, tvOS and visionOS are not supported targets.
 ### Vulkan 1.4
 
 The Vulkan backend targets little-endian x86-64; utility math requires AVX2 and FMA.
-Vulkan 1.4 and [`VK_EXT_mesh_shader`][mesh-shader] are required. Descriptor storage uses one of two paths:
+Vulkan 1.4, [`VK_EXT_mesh_shader`][mesh-shader] and [`VK_KHR_fragment_shader_barycentric`][fragment-barycentric] are required.
+Descriptor storage uses one of two paths:
 
 - **Native heaps (default):** [`VK_EXT_descriptor_heap`][descriptor-heap] with `VK_KHR_shader_untyped_pointers`.
 - **Legacy fallback (opt-in):** `VK_EXT_descriptor_buffer`, allowing GPUs/drivers without native descriptor heaps.
@@ -277,6 +278,7 @@ See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled assets and depende
 
 [descriptor-heap]: https://www.khronos.org/blog/vulkan-introduces-roadmap-2026-and-new-descriptor-heap-extension
 [mesh-shader]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_mesh_shader.html
+[fragment-barycentric]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_fragment_shader_barycentric.html
 [address-commands]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_device_address_commands.html
 [unified-layouts]: https://www.khronos.org/blog/so-long-image-layouts-simplifying-vulkan-synchronisation
 [rdna2-rebar]: https://vulkan.gpuinfo.org/displayreport.php?id=42800
