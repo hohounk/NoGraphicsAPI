@@ -42,6 +42,7 @@ when available, with the original EXT variants also accepted. Swapchain maintena
 fence for each presentation. Drivers without maintenance use core presentation with one render-finished
 semaphore per swapchain image and a presentation-queue wait at swapchain replacement and shutdown.
 Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+
 `DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
 also reaches the error callback as a nonfatal report.
 
