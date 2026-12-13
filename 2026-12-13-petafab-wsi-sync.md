@@ -862,8 +862,8 @@ Expected: no status line and the tip sha. Append to the bd task notes: the outpu
 
 ### Task 4: Replay `device-lost` and fold `presentation-device-lost` into it
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branch `device-lost` holds its commits on top of `petafab`, plus the present-fence cases of `presentation-device-lost` in a window test executable of the topic.
 
@@ -874,11 +874,11 @@ Expected: no status line and the tip sha. Append to the bd task notes: the outpu
 - Every test that `pre-wsi-sync/device-lost` and `pre-wsi-sync/presentation-device-lost` ran passes on this machine, in a Debug build, with the window tests under Wayland. The window test also passes in a Release build. The cases that `ce23312` skips without swapchain maintenance keep that skip as a per-case skip, so the executable still reports `Passed` on this machine.
 - `git diff petafab device-lost -- include/` holds no retired callback name.
 
-**Files (expected):**
-- Modify: the files of the `device-lost` commits (through the rebase)
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (replay of `c8d5568` through the rebase)
+- Modify: `tests/startup_failures_test.cpp` (replay of `c8d5568` and `06209e8` through the rebase. No step edits it by hand: the present-fence cases never were on `device-lost`, so nothing leaves this file.)
+- Modify: `tests/CMakeLists.txt` (replay of `c8d5568` through the rebase, then the registration of step 7, after the `foreach` of the device-lost cases inside `if(NOT APPLE)`)
 - Create: `tests/device_lost_present_linux_test.cpp`
-- Modify: `tests/CMakeLists.txt`
-- Modify: `tests/startup_failures_test.cpp` (the present-fence cases leave it)
 
 **Interfaces:**
 - Consumes: `LinuxWindow`, `open_example_window` and the target `NoGraphicsAPI_linux_window` (source: existing on `petafab`). The commits of `pre-wsi-sync/presentation-device-lost` that are not in `pre-wsi-sync/device-lost` or `pre-wsi-sync/linux-wsi` (source: Task 1 Produces). Branch `petafab` (source: Task 1 Produces).
@@ -886,8 +886,582 @@ Expected: no status line and the tip sha. Append to the bd task notes: the outpu
 
 **Assumptions:**
 - A1: the present-fence cases of `presentation-device-lost` need a presenting surface only, and no callback behavior (source: `git show 4097c8a ad10ced ce23312`, to read at dispatch).
+  - absorbed: they need no callback behavior, but they need more than a surface. They replace `vkWaitForFences` and `vkGetFenceStatus` with a failing wrapper, and `ce23312` reads `Device::swapchain_maintenance`. Both need a test that includes `src/NoGraphicsAPI.cpp`, as `test_startup_failures` does. The new executable does that and also links `NoGraphicsAPI_linux_window`: the included source defines every `gpu::` symbol, so the linker takes no member of the static `NoGraphicsAPI` library (prototype build of 2026-12-13, no warning, no duplicate symbol). `ad10ced` ran each case once per surface as its own CTest entry. A lost device ends the process, so the new executable runs each case in a child process (`fork`), and a skip stays per case. The X11 resize of `4097c8a` used xcb; upstream's window is Xlib, so the test resizes as upstream's `test_presentation` does.
 - A2: the worktree `.worktrees/device-lost` is clean and on `device-lost` (source: `git worktree list`, 2026-12-13).
 - A3: the old joint resolution of `linux-wsi` × `device-lost` in `rr-cache` concerns the callbacks and does not apply (source: spec, "The other topics").
+
+**What the trial showed** (detached scratch worktree, rerere off, 2026-12-13, against `petafab` `ee7545d`):
+- `git rebase petafab` of `pre-wsi-sync/device-lost` replays both commits with no conflict, and the range-diff shows `=` for each. rerere has nothing to apply, so A3 holds.
+- On the old tag `pre-wsi-sync/presentation-device-lost`, a Debug build ran the present-fence entries as follows on this machine: `..._vkWaitForFences_Wayland`, `..._vkWaitForFences_X11`, `..._vkGetFenceStatus_Wayland` and `..._vkGetFenceStatus_X11` passed. Both `..._headless` entries skipped: no GPU of this machine presents to a headless surface. `test_startup_failures` failed there (nga-col.45, fixed by `petafab`).
+- The window test of step 6 passed 7 of 7 Debug runs with 4 cases passed, passed in a Release build, and passed with 2 per-case skips in a build with `NOGRAPHICSAPI_TEST_LEGACY_PRESENTATION`. Each mutant of step 11 was `KILLED`. The full Debug suite passed, 64 of 64.
+- `git merge-tree` of the trial result: against `linux-wsi` clean. Against `validation-forwarding` it conflicts in `tests/CMakeLists.txt` and `tests/startup_failures_test.cpp`, the same two files as without the fold: both topics add lines after `set_tests_properties(test_startup_failures ...)` and in `tests/startup_failures_test.cpp`. The registration of step 7 sits after the device-lost `foreach` and not at the end of the top `if(TARGET NoGraphicsAPI_linux_window)` block, so it adds no conflict with the window tests of `linux-wsi` and `pr/16-fixes`.
+
+The CTest test of this task is `test_device_lost_present`, built from `tests/device_lost_present_linux_test.cpp`. It shares no prefix with `test_presentation` or `test_zero_extent`, and the old entries were named `test_startup_failures_device_lost_*`, so a gate regex `^test_(presentation|zero_extent|device_lost_present)$` selects it by name. Task 10 names it in the gate.
+
+The replay is a rebase with no new code. The new test is a characterization test: `c8d5568` already reports a lost device at both fence calls, so no code change turns it green. Its RED value is the missing test (step 5), and the mutants of step 11 prove that each check can fail.
+
+Each step sets its own variables, because the shell of one Bash call does not reach the next one. Step 5 writes the path of the scratch build directory to a file in the git dir of the worktree, and later steps read it back.
+
+- [ ] **Step 1: Check the worktree and record the old state**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$M/.worktrees/device-lost
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$M" rev-parse 'pre-wsi-sync/device-lost^{commit}' device-lost 'pre-wsi-sync/presentation-device-lost^{commit}'
+git -C "$M" merge-base --is-ancestor petafab device-lost; echo "anc=$?"
+git -C "$M" rev-list --count petafab..device-lost
+git -C "$M" rev-parse --short petafab
+git -C "$M" diff petafab device-lost -- include/ | wc -l
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+test -n "$DISPLAY" && echo "x11=$DISPLAY"
+```
+
+Expected: no status line, then `device-lost`. Then three shas: `06209e89ae207f1573bcd6af04b3e4134661b877` twice, then `ce233128315770b5ab5e2a8518507d14904e9216`. Then `anc=1`, `2`, `ee7545d`, `39` (the header diff of the old base against `petafab`), `wayland=<name>` and `x11=<display>`. When a status line prints, the first two shas differ, or `petafab` is not `ee7545d`, stop and report: the trial of this task ran against that state. Without `wayland=`, stop: the Global Constraints require a session with `WAYLAND_DISPLAY`. Without `x11=`, the X11 cases of step 8 skip: stop and report.
+
+- [ ] **Step 2: Rebase `device-lost`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+git rebase petafab 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"
+git rerere status
+git status --porcelain
+```
+
+Expected: one line that ends with `Successfully rebased and updated refs/heads/device-lost.` (the progress lines `Rebasing (1/2)` and `Rebasing (2/2)` come before it on the same line, joined by carriage returns), `rebase=0`, and no line from `git rerere status` or `git status --porcelain`. When the rebase stops on a conflict, stop and report the commit (`git rev-parse --short REBASE_HEAD`) and the file (`git diff --name-only --diff-filter=U`). The trial replayed both commits with no conflict, so a stop means the tree changed since then.
+
+- [ ] **Step 3: Check the replay**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab device-lost; echo "anc=$?"
+git -C "$M" rev-list --count petafab..device-lost
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/device-lost device-lost | grep -E '^[0-9]+: '
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/device-lost device-lost | grep -cE '^    [-+][-+]'
+git -C "$M" diff --stat petafab device-lost
+git -C "$M" diff petafab device-lost -- include/ | wc -l
+git -C "$M" rev-parse 'pre-wsi-sync/device-lost^{commit}'
+```
+
+Expected: `anc=0` (step 1 printed `1`). `2`. The two range-diff lines, with the new shas in place of `<new>`:
+
+```
+1:  c8d5568 = 1:  <new> fix(vulkan): report a lost device from submit and the waits
+2:  06209e8 = 2:  <new> test(vulkan): skip the timestamp device-lost case without timestamps
+```
+
+Then `0`: no added or removed line of either patch changed. Then the stat `src/NoGraphicsAPI.cpp | 20 ++++-----`, `tests/CMakeLists.txt | 5 +++++`, `tests/startup_failures_test.cpp | 91 ++++...` and `3 files changed, 104 insertions(+), 12 deletions(-)`. Then `0` (step 1 printed `39`): the topic changes no public header. Last, `06209e89ae207f1573bcd6af04b3e4134661b877`: the tag still holds the old tip. Both commits replayed with no conflict and keep their original messages (Global Constraints). Record in the bd task notes: no commit of `device-lost` is dropped.
+
+- [ ] **Step 4: Give the worktree a fresh compile database**
+
+`petafab` adds source files, so the ignored `build-clangd/` of the worktree names an old file list. Configure it again, as `CLAUDE.md` section "clangd" says:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > /tmp/nga-clangd.cfg 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+git status --porcelain
+```
+
+Expected: `clangd=0` and no status line. Step 7 adds a source file, so run the same block again after step 7.
+
+- [ ] **Step 5: Build the replay, run its tests, and prove that the window test is missing**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+echo "$B" > "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/dbg" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_startup_failures test_presentation > "$B/base.build" 2>&1; echo build=$?
+ctest --test-dir "$B/dbg" -R '^test_(presentation|startup_failures.*)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+ctest --test-dir "$B/dbg" -R '^test_device_lost_present$' --no-tests=error --timeout 120 > "$B/red.ctest" 2>&1; echo "red=$?"
+grep -c 'No tests were found' "$B/red.ctest"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, then six `Passed` lines: `test_presentation`, `test_startup_failures`, and `test_startup_failures_device_lost_` with `vkQueueSubmit2`, `vkWaitSemaphores`, `vkGetQueryPoolResults` and `vkDeviceWaitIdle`, then `100% tests passed, 0 tests failed out of 6`. Then `red=` with a nonzero value and the count `1`: this is the RED value of step 8. A `Skipped` or `Failed` line fails the step: on the old tag `test_startup_failures` failed (nga-col.45), and `petafab` fixed that. When `build` is not 0 because the target `test_presentation` is unknown, the configure found neither Xlib nor Wayland: read `$B/dbg.cfg` and report.
+
+- [ ] **Step 6: Write the window test**
+
+Create `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost/tests/device_lost_present_linux_test.cpp` with this content:
+
+```cpp
+#include <NoGraphicsAPI/NoGraphicsAPI.hpp>
+#include <vulkan/vulkan.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+const char* failure_operation = nullptr;
+
+bool inject(const char* operation) noexcept
+{
+    if (!failure_operation || strcmp(failure_operation, operation)) return false;
+    failure_operation = nullptr;
+    return true;
+}
+
+VkResult VKAPI_CALL test_vkWaitForFences(VkDevice device, uint32 count, const VkFence* fences, VkBool32 wait_all, uint64 timeout)
+{
+    return inject("vkWaitForFences") ? VK_ERROR_DEVICE_LOST : vkWaitForFences(device, count, fences, wait_all, timeout);
+}
+
+VkResult VKAPI_CALL test_vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    return inject("vkGetFenceStatus") ? VK_ERROR_DEVICE_LOST : vkGetFenceStatus(device, fence);
+}
+}
+
+#define vkWaitForFences test_vkWaitForFences
+#define vkGetFenceStatus test_vkGetFenceStatus
+#include "../src/NoGraphicsAPI.cpp"
+
+#include "example_support.hpp"
+#ifdef NOGRAPHICSAPI_X11
+#include <X11/Xlib.h>
+#endif
+
+namespace
+{
+const char* lost_operation = nullptr;
+
+void receive_device_lost(const char* message, bool fatal) noexcept
+{
+    if (!fatal) return;
+    if (strstr(message, lost_operation) && strstr(message, "VK_ERROR_DEVICE_LOST"))
+    {
+        printf("PASS: %s reports a lost device as fatal\n", lost_operation);
+        fflush(stdout);
+        _Exit(0);
+    }
+    fprintf(stderr, "FAIL: unexpected fatal report: %s\n", message);
+    _Exit(1);
+}
+
+void arm_lost(const char* site) noexcept
+{
+    if (!strcmp(lost_operation, site)) failure_operation = site;
+}
+
+bool lost_without_stop(const char* site) noexcept
+{
+    if (strcmp(lost_operation, site)) return false;
+    if (failure_operation)
+        fprintf(stderr, "FAIL: %s was never called\n", site);
+    else
+        fprintf(stderr, "FAIL: %s returned after a lost device without a fatal report\n", site);
+    return true;
+}
+
+// get_drawable_extent marks the swapchain for recreation once it sees the new extent.
+bool resize(gpu::Device* device, gpu::LinuxWindow& native, gpu::uint32x2 extent) noexcept
+{
+#ifdef NOGRAPHICSAPI_X11
+    if (!native.wayland_surface)
+    {
+        Display* display = static_cast<Display*>(native.display);
+        // Bypass the window manager so XSync covers the resize of this unmapped window.
+        XSetWindowAttributes attributes{.override_redirect = True};
+        XChangeWindowAttributes(display, native.x11_window, CWOverrideRedirect, &attributes);
+        XResizeWindow(display, native.x11_window, extent.x, extent.y);
+        XSync(display, False);
+        // The driver sees an X11 resize some time after the server applies it.
+        for (uint32 attempt = 0; attempt < 10000; ++attempt)
+        {
+            const gpu::uint32x2 current = gpu::get_drawable_extent(device);
+            if (current.x == extent.x && current.y == extent.y) return true;
+            usleep(100);
+        }
+        return false;
+    }
+#endif
+    native.extent = extent;
+    const gpu::uint32x2 current = gpu::get_drawable_extent(device);
+    return current.x == extent.x && current.y == extent.y;
+}
+
+// A present fence stays pending until swapchain recreation polls it or wait_idle waits for it.
+int lose_present_fence(const char* surface, gpu::Device* device, gpu::CommandPool* pool, gpu::LinuxWindow& native) noexcept
+{
+    printf("Losing the device on the %s surface.\n", surface);
+    gpu::set_error_callback(receive_device_lost);
+    arm_lost("vkGetFenceStatus");
+    if (!strcmp(lost_operation, "vkGetFenceStatus"))
+    {
+        // Without swapchain maintenance, recreation waits for the queue and never polls a present fence.
+        if (!device->swapchain_maintenance)
+        {
+            printf("SKIP: vkGetFenceStatus needs swapchain maintenance on the %s surface.\n", surface);
+            return 77;
+        }
+        if (!resize(device, native, {.x = native.extent.x + 16, .y = native.extent.y + 16}))
+        {
+            fprintf(stderr, "FAIL: the drawable extent did not follow the window resize\n");
+            return 1;
+        }
+        gpu::reset_command_pool(pool);
+        (void)gpu::acquire(gpu::begin_commands(pool));
+    }
+    if (lost_without_stop("vkGetFenceStatus")) return 1;
+    arm_lost("vkWaitForFences");
+    gpu::wait_idle(device);
+    if (lost_without_stop("vkWaitForFences")) return 1;
+    fprintf(stderr, "FAIL: unknown present device-lost operation %s\n", lost_operation);
+    return 1;
+}
+
+// Presents one frame on upstream's test window, then loses the device at the operation. Returns 77 when the surface does not present.
+int present_fence_case(const char* operation, const char* surface) noexcept
+{
+    lost_operation = operation;
+    if (!strcmp(surface, "X11"))
+    {
+        unsetenv("WAYLAND_DISPLAY");
+        unsetenv("WAYLAND_SOCKET");
+    }
+    void* window = open_example_window(nullptr, 256, 192);
+    if (!window) return 77;
+    gpu::LinuxWindow& native = *static_cast<gpu::LinuxWindow*>(window);
+    if (!strcmp(surface, "Wayland") && !native.wayland_surface)
+    {
+        printf("SKIP: the test window is not a Wayland surface.\n");
+        close_example_window(window);
+        return 77;
+    }
+    const gpu::DeviceInit init = gpu::create_device({.window = window, .swapchain_format = gpu::Format::bgra8_srgb});
+    if (!init.device)
+    {
+        close_example_window(window);
+        return init.error == gpu::Error::unsupported ? 77 : 1;
+    }
+    gpu::CommandPool* pool = gpu::create_command_pool(init.device);
+    const gpu::TimelinePoint done{.semaphore = gpu::create_timeline_semaphore(init.device), .value = 1};
+    gpu::reset_command_pool(pool);
+    gpu::CommandBuffer* commands = gpu::begin_commands(pool);
+    const gpu::SwapchainFrame frame = gpu::acquire(commands);
+    if (!frame.render_view)
+    {
+        fprintf(stderr, "FAIL: acquire returns no image on the %s surface\n", surface);
+        return 1;
+    }
+    gpu::end_commands(commands);
+    gpu::submit_and_present(init.device, {.commands = {commands}, .completion = done});
+    gpu::wait_timeline(done);
+    return lose_present_fence(surface, init.device, pool, native);
+}
+}
+
+// Each case loses the device, so each one runs in a child process. A case that skips does not fail the others.
+int main()
+{
+    const char* const operations[]{"vkWaitForFences", "vkGetFenceStatus"};
+    const char* const surfaces[]{"Wayland", "X11"};
+    uint32 passed = 0;
+    uint32 failed = 0;
+    for (const char* operation : operations)
+        for (const char* surface : surfaces)
+        {
+            fflush(stdout);
+            const pid_t child = fork();
+            if (child == 0)
+            {
+                const int result = present_fence_case(operation, surface);
+                fflush(stdout);
+                _Exit(result);
+            }
+            int status = 0;
+            const bool exited = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status);
+            const int result = exited ? WEXITSTATUS(status) : 1;
+            printf("%s on %s: %s\n", operation, surface, result == 0 ? "passed" : result == 77 ? "skipped" : "FAILED");
+            if (result == 0) ++passed;
+            else if (result != 77) ++failed;
+        }
+    printf("Present fence device-lost cases: %u passed, %u failed\n", passed, failed);
+    return failed ? 1 : passed ? 0 : 77;
+}
+```
+
+How the old cases map to this file:
+- `4097c8a`: `lose_present_fence`, `resize`, `receive_device_lost`, `arm_lost` and `lost_without_stop` keep their checks and FAIL texts. The case still presents one frame first, and the old 5-frame loop ended on its first presented frame. The include of `src/NoGraphicsAPI.cpp` with the two `#define` lines replaces the `TEST_RESULT` wrappers of `test_startup_failures`, reduced to the two fence calls.
+- `ad10ced`: one run per operation and surface, `Wayland` and `X11`, each in a child process, and the line `Losing the device on the <surface> surface.`. The X11 child unsets `WAYLAND_DISPLAY` and `WAYLAND_SOCKET`, so `open_example_window` opens an X11 window. The `headless` surface is gone (Global Constraints).
+- `ce23312`: the skip of `vkGetFenceStatus` without swapchain maintenance. It now skips one case, and the executable exits 77 only when no case ran.
+
+`resize` checks a precondition of the `vkGetFenceStatus` case, not presentation: without a recreation no present fence is polled. It is not the resize check of `test_presentation`, which compares the pumped `LinuxWindow::extent` and the acquired frame.
+
+- [ ] **Step 7: Register the test**
+
+In `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost/tests/CMakeLists.txt`, replace:
+
+```cmake
+        set_tests_properties(test_startup_failures_device_lost_${operation} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+            FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    endforeach()
+endif()
+```
+
+with:
+
+```cmake
+        set_tests_properties(test_startup_failures_device_lost_${operation} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+            FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    endforeach()
+    if(TARGET NoGraphicsAPI_linux_window)
+        # The present fence waits run only with a presenting window.
+        add_executable(test_device_lost_present device_lost_present_linux_test.cpp)
+        NoGraphicsAPI_disable_exceptions(test_device_lost_present)
+        target_link_libraries(test_device_lost_present PRIVATE NoGraphicsAPI_linux_window Vulkan::Vulkan)
+        add_test(NAME test_device_lost_present COMMAND test_device_lost_present)
+        set_tests_properties(test_device_lost_present PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+            FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    endif()
+endif()
+```
+
+The old text occurs once: the `foreach` of the device-lost cases from `c8d5568`, at the end of the `if(NOT APPLE)` block. `NoGraphicsAPI_linux_window` carries `NoGraphicsAPI::NoGraphicsAPI` (include path, C++20), `X11::X11` and `NOGRAPHICSAPI_X11` when Xlib is found. `Vulkan::Vulkan` is named because the test calls the two fence functions itself. Then run the block of step 4 again. Expected: `clangd=0` and no status line except `?? tests/device_lost_present_linux_test.cpp` and ` M tests/CMakeLists.txt`.
+
+- [ ] **Step 8: Run the test to see it pass**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"); echo "B=$B"
+cmake --build "$B/dbg" --target test_device_lost_present test_startup_failures test_presentation > "$B/green.build" 2>&1; echo build=$?
+grep -c 'warning:' "$B/green.build"
+ctest --test-dir "$B/dbg" -R '^test_(presentation|startup_failures.*|device_lost_present)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+"$B/dbg/tests/test_device_lost_present" 2>&1 | grep -E 'on (Wayland|X11):|cases:'; echo "rc=${PIPESTATUS[0]}"
+```
+
+Before (step 5): `No tests were found` for `^test_device_lost_present$`. After: the `B=` line of step 5, `build=0`, `0` warnings, seven `Passed` lines (the six of step 5 and `test_device_lost_present`), `100% tests passed, 0 tests failed out of 7`, then:
+
+```
+vkWaitForFences on Wayland: passed
+vkWaitForFences on X11: passed
+vkGetFenceStatus on Wayland: passed
+vkGetFenceStatus on X11: passed
+Present fence device-lost cases: 4 passed, 0 failed
+rc=0
+```
+
+A `skipped` line here fails the step (Global Constraints): this machine presents on both surfaces and has swapchain maintenance on both (trial of 2026-12-13). A `FAILED` line fails the step: run the binary again without the `grep` and report its `FAIL:` lines. If the binary is not at `$B/dbg/tests/test_device_lost_present`, find it with `find "$B/dbg" -name test_device_lost_present -type f` and use that path here and in steps 9 to 11.
+
+- [ ] **Step 9: Check the per-case skips**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET "$B/dbg/tests/test_device_lost_present" 2>&1 | grep -E 'on (Wayland|X11):|cases:'; echo "x11only=${PIPESTATUS[0]}"
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY "$B/dbg/tests/test_device_lost_present" 2>&1 | grep -E 'on (Wayland|X11):|cases:'; echo "none=${PIPESTATUS[0]}"
+cmake -S "$W" -B "$B/legacy" -G Ninja -DCMAKE_CXX_COMPILER=clang++ "-DCMAKE_CXX_FLAGS=-stdlib=libc++ -DNOGRAPHICSAPI_TEST_LEGACY_PRESENTATION" \
+    "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/legacy.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/legacy" --target test_device_lost_present > "$B/legacy.build" 2>&1; echo build=$?
+"$B/legacy/tests/test_device_lost_present" 2>&1 | grep -E 'SKIP:|on (Wayland|X11):|cases:'; echo "legacy=${PIPESTATUS[0]}"
+ctest --test-dir "$B/legacy" -R '^test_device_lost_present$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected, first run (no Wayland):
+
+```
+vkWaitForFences on Wayland: skipped
+vkWaitForFences on X11: passed
+vkGetFenceStatus on Wayland: skipped
+vkGetFenceStatus on X11: passed
+Present fence device-lost cases: 2 passed, 0 failed
+x11only=0
+```
+
+Second run (no display): the four case lines end with `skipped`, then `Present fence device-lost cases: 0 passed, 0 failed` and `none=77`. Then `cfg=ok`, `build=0`, and for the build without swapchain maintenance (`NOGRAPHICSAPI_TEST_LEGACY_PRESENTATION`, the define of `ce23312`):
+
+```
+vkWaitForFences on Wayland: passed
+vkWaitForFences on X11: passed
+SKIP: vkGetFenceStatus needs swapchain maintenance on the Wayland surface.
+vkGetFenceStatus on Wayland: skipped
+SKIP: vkGetFenceStatus needs swapchain maintenance on the X11 surface.
+vkGetFenceStatus on X11: skipped
+Present fence device-lost cases: 2 passed, 0 failed
+legacy=0
+```
+
+and one `Passed` line of `test_device_lost_present` with `100% tests passed, 0 tests failed out of 1`. This is the per-case skip of the acceptance criteria: the skip of `ce23312` skips two cases, and CTest still reports `Passed`.
+
+- [ ] **Step 10: Run the tests in a Release build**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake -S "$W" -B "$B/rel" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_startup_failures test_device_lost_present > "$B/rel.build" 2>&1; echo build=$?
+ctest --test-dir "$B/rel" -R '^test_(startup_failures.*|device_lost_present)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `cfg=ok`, `build=0`, six `Passed` lines (`test_startup_failures`, the four `test_startup_failures_device_lost_*` entries and `test_device_lost_present`), and `100% tests passed, 0 tests failed out of 6`. The Release build matters: `assert_vk` is a no-op under `NDEBUG`, so only `require_vk` stops a lost device there.
+
+- [ ] **Step 11: Prove that each check can fail**
+
+Run each call in its own Bash call with a 600000 ms timeout. The first two mutants need the Release build of step 10: in a Debug build the `assert` of `assert_vk` aborts before the test can print its line.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/rel --target test_device_lost_present >/dev/null && $B/rel/tests/test_device_lost_present" \
+    --expect '^FAIL: vkWaitForFences returned after a lost device without a fatal report' \
+    --edit src/NoGraphicsAPI.cpp 'require_vk(vkWaitForFences(device, 1, &context.presented, VK_TRUE, ~uint64{0}), "vkWaitForFences");' \
+           'assert_vk(vkWaitForFences(device, 1, &context.presented, VK_TRUE, ~uint64{0}));'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/rel --target test_device_lost_present >/dev/null && $B/rel/tests/test_device_lost_present" \
+    --expect '^FAIL: vkGetFenceStatus returned after a lost device without a fatal report' \
+    --edit src/NoGraphicsAPI.cpp 'require_vk(result, "vkGetFenceStatus");' 'assert_vk(result);'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_device_lost_present >/dev/null && $B/dbg/tests/test_device_lost_present" \
+    --expect '^FAIL: vkGetFenceStatus was never called' \
+    --edit src/NoGraphicsAPI.cpp 'device->poll_present_contexts();' ''
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_device_lost_present >/dev/null && $B/dbg/tests/test_device_lost_present" \
+    --expect '^FAIL: the drawable extent did not follow the window resize' \
+    --edit tests/device_lost_present_linux_test.cpp 'XResizeWindow(display, native.x11_window, extent.x, extent.y);' \
+           'XResizeWindow(display, native.x11_window, extent.x - 16, extent.y - 16);'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_device_lost_present >/dev/null && $B/dbg/tests/test_device_lost_present" \
+    --expect '^FAIL: unexpected fatal report: .*vkWaitForFence' \
+    --edit src/NoGraphicsAPI.cpp 'VK_TRUE, ~uint64{0}), "vkWaitForFences");' 'VK_TRUE, ~uint64{0}), "vkWaitForFence");'
+```
+
+Expected: the first line of each call is `KILLED`.
+- The first mutant puts back the `assert_vk` of the present fence wait that `c8d5568` replaced. The Release wait returns after the lost device, and both `vkWaitForFences` cases print the line.
+- The second mutant does the same for the present fence poll. Both `vkGetFenceStatus` cases print the line.
+- The third mutant removes the poll of the present fences from `retire_swapchain_handle`. The recreation after the resize then never calls `vkGetFenceStatus`, and the armed failure stays unused. Its old text occurs once: the definition reads `void Device::poll_present_contexts() noexcept`.
+- The fourth mutant resizes the X11 window to its own size, so `get_drawable_extent` never reports the new extent. Only the `vkGetFenceStatus on X11` case fails, after about one second.
+- The fifth mutant renames the operation in the fatal report of the fence wait, so `receive_device_lost` sees a report that does not name `vkWaitForFences`.
+
+`SURVIVED` or `WRONG REASON` is a finding: stop and report the output. After the five calls, `git -C "$W" status --porcelain` prints the two lines of step 7 and nothing else.
+
+- [ ] **Step 12: Run the full Debug suite**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake --build "$B/dbg" > "$B/full.build" 2>&1; echo build=$?
+timeout -k 5 540 ctest --test-dir "$B/dbg" --timeout 120 > "$B/full.ctest" 2>&1; echo "suite=$?"
+grep -E 'tests passed|Failed|\*\*\*' "$B/full.ctest"
+grep -cE ' test_device_lost_present \.+ +Passed' "$B/full.ctest"
+```
+
+Expected: `build=0`, `suite=0`, `100% tests passed, 0 tests failed out of 64`, and `1`: the window test ran in the suite. A `***Skipped` line or another failure fails the step: report it. When `test_command_context` is the only failure ("Timestamp readback failed in batch 3"), it is the known flake (Global Constraints): record it in the bd task notes and run this step once more.
+
+- [ ] **Step 13: Commit the window test**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+git status --porcelain
+git add tests/device_lost_present_linux_test.cpp tests/CMakeLists.txt
+git commit -m "test(vulkan): lose the device at the present fences on upstream's test window (<task bead>)" \
+  -m "Folds the present-fence cases of presentation-device-lost (4097c8a, ad10ced, ce23312) into device-lost. They ran in
+test_startup_failures on a surface from the WSI callbacks of the old linux-wsi, which petafab ee7545d replaced with
+LinuxWindow. test_device_lost_present opens upstream's test window and presents one frame. It then injects
+VK_ERROR_DEVICE_LOST at vkWaitForFences (wait_idle) or at vkGetFenceStatus (the swapchain recreation after a resize)
+and expects a fatal report that names the operation. The checks and their FAIL texts stay the same." \
+  -m "Each operation runs once on a Wayland window and once on an X11 window, each case in a child process, because a
+lost device ends the process. A case skips where its window does not open or does not present. The vkGetFenceStatus
+cases skip without swapchain maintenance (ce23312) as a per-case skip, so the executable still passes on the other
+cases. The headless surface cases are gone: LinuxWindow takes a real Wayland or X11 window only. The X11 resize uses
+Xlib, as upstream's test_presentation does." \
+  -m "The test includes src/NoGraphicsAPI.cpp, as test_startup_failures does, to replace the two fence calls and to
+read Device::swapchain_maintenance. Its registration sits next to the device-lost cases of test_startup_failures,
+inside if(TARGET NoGraphicsAPI_linux_window), so it does not meet the window tests of other topics at a merge."
+git rev-list --count petafab..device-lost
+```
+
+Add the attribution lines that your session carries as the last `-m` paragraph (Global Constraints). Expected: the status lists `?? tests/device_lost_present_linux_test.cpp` and ` M tests/CMakeLists.txt` and nothing else, then the count `3`. Before: `2`.
+
+- [ ] **Step 14: Check the acceptance criteria on the branch**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab device-lost; echo "anc=$?"
+git -C "$M" rev-list --count petafab..device-lost
+git -C "$M" diff petafab device-lost -- include/ | wc -l
+git -C "$M" show device-lost:tests/device_lost_present_linux_test.cpp | grep -cE 'create_surface|headless|wsi_user|instance_extension'
+git -C "$M" show pre-wsi-sync/presentation-device-lost:tests/startup_failures_test.cpp | grep -cE 'create_surface|headless|wsi_user|instance_extension'
+git -C "$M" show device-lost:tests/CMakeLists.txt | grep -B5 -A1 'add_test(NAME test_device_lost_present' | grep -cE 'if\(TARGET NoGraphicsAPI_linux_window\)|SKIP_RETURN_CODE 77'
+git -C "$M" diff --stat petafab device-lost
+git -C "$M" log --format=%s petafab..device-lost
+git -C "$M" rev-parse 'pre-wsi-sync/device-lost^{commit}' 'pre-wsi-sync/presentation-device-lost^{commit}'
+git -C "$M" merge-tree --write-tree --name-only device-lost linux-wsi | tail -n +2; echo "mt-wsi=${PIPESTATUS[0]}"
+git -C "$M" merge-tree --write-tree --name-only device-lost validation-forwarding | tail -n +2; echo "mt-vf=${PIPESTATUS[0]}"
+```
+
+Expected:
+- `anc=0` (step 1: `1`), `3` (step 1: `2`), `0` (step 1: `39`): no retired callback name, and no other line, in the header diff.
+- `0` for the new test and `35` for the old test file of `pre-wsi-sync/presentation-device-lost`: the cases no longer use `create_surface`, a headless surface or the instance extension list.
+- `2`: the registration has its `if(TARGET NoGraphicsAPI_linux_window)` line five lines above it and its `SKIP_RETURN_CODE 77` line below it. On `petafab` the same command prints `0`, because no such test exists.
+- The stat `src/NoGraphicsAPI.cpp | 20`, `tests/CMakeLists.txt | 14`, `tests/device_lost_present_linux_test.cpp | 197`, `tests/startup_failures_test.cpp | 91` and `4 files changed, 310 insertions(+), 12 deletions(-)`.
+- The subjects, newest first: the subject of step 13, `test(vulkan): skip the timestamp device-lost case without timestamps`, `fix(vulkan): report a lost device from submit and the waits`.
+- `06209e89ae207f1573bcd6af04b3e4134661b877` and `ce233128315770b5ab5e2a8518507d14904e9216`: the tags still hold the old tips.
+- For `linux-wsi`: only `mt-wsi=0`, because a clean merge prints the tree sha alone, and `tail` drops it. For `validation-forwarding`: `tests/CMakeLists.txt`, `tests/startup_failures_test.cpp`, an empty line, the `Auto-merging` and `CONFLICT (content)` lines of those two files and `Auto-merging src/NoGraphicsAPI.cpp`, then `mt-vf=1`. Do not resolve it here: Task 10 resolves it on a topic, as the Global Constraints require.
+
+- [ ] **Step 15: Clean up and record**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/device-lost
+G=$(git -C "$W" rev-parse --absolute-git-dir)
+tmp-rm "$(cat "$G/nga-wsi-sync-build")"
+rm "$G/nga-wsi-sync-build"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse device-lost
+```
+
+Expected: no status line and the tip sha. Append to the bd task notes:
+- The tip sha and the outputs of steps 3, 5, 8, 9, 10, 11, 12 and 14.
+- The range-diff of step 3: `c8d5568` and `06209e8` replayed with no conflict and no change of code. No commit of `device-lost` is dropped.
+- The fold: `4097c8a`, `ad10ced` and `ce23312` of `presentation-device-lost` are folded into the commit of step 13. `2bcf31e`, the merge of `device-lost` into `presentation-device-lost`, is not carried: the topic leaves the queue (Task 10).
+- The old tests and where each one went:
+  - `test_startup_failures` and `test_startup_failures_device_lost_` with `vkQueueSubmit2`, `vkWaitSemaphores`, `vkGetQueryPoolResults` and `vkDeviceWaitIdle`: replayed, Passed in Debug (steps 5, 12) and Release (step 10). On the old tags `test_startup_failures` failed (nga-col.45).
+  - `test_startup_failures_device_lost_vkWaitForFences_Wayland`, `..._vkWaitForFences_X11`, `..._vkGetFenceStatus_Wayland` and `..._vkGetFenceStatus_X11`: the four cases of `test_device_lost_present`, each `passed` (step 8). On the old tag each Passed (trial of 2026-12-13).
+  - `test_startup_failures_device_lost_vkWaitForFences_headless` and `..._vkGetFenceStatus_headless`: retired. A headless surface is not a `LinuxWindow` (Global Constraints). On this machine both skipped on the old tag: no GPU presents to a headless surface.
+  - `test_startup_failures_present` and `test_startup_failures_validation_forwarding` of `pre-wsi-sync/presentation-device-lost` come from the old `linux-wsi` commits `3078512`, `100f706` and `bbe7ed7`. Task 3 records their outcome, and `validation-forwarding` (Task 2) carries the validation cases.
+- For Task 10: the CTest name `test_device_lost_present`. The gate selects it with `^test_(presentation|zero_extent|device_lost_present)$` in the suite, and adds `device_lost_present` to the `-R` regex of the Release run. The merge of `device-lost` and `validation-forwarding` conflicts in `tests/CMakeLists.txt` and `tests/startup_failures_test.cpp` (step 14), as it did before the fold. The merge with `linux-wsi` is clean.
 
 ---
 
