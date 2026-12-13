@@ -2785,8 +2785,8 @@ Expected: no status line, then the new tip. No commit beyond the rebase: the reb
 
 ### Task 8: Replay `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric`
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branch `calibrated-timestamps` holds its commits on top of `petafab`, and `feature/nga-col.57-fragment-barycentric` holds its commits on top of the replayed `calibrated-timestamps`.
 
@@ -2795,8 +2795,21 @@ Expected: no status line, then the new tip. No commit beyond the rebase: the reb
 - The `range-diff` of each branch against its `pre-wsi-sync/` tag shows each old commit replayed or dropped with its reason in the bd task notes.
 - The tests that each topic added pass in a Debug build. The Metal part of `calibrate_timestamps` keeps its definition, adapted by reading, and the bd task notes say that it was not compiled.
 
-**Files (expected):**
-- Modify: the files of the commits of both topics (through the rebase)
+**Files:**
+- Modify: `src/NoGraphicsAPI.cpp` (replay of `285e718`, `cf6d7d7`, `b4a2007` and `7c85204`. The stops at `285e718`, `cf6d7d7` and `b4a2007` are resolved in steps 4 to 6.)
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (replay, no conflict)
+- Modify: `src/NoGraphicsAPIMetal.mm` (replay, no conflict, adapted by reading)
+- Modify: `docs/metal-support.md` (replay, no conflict)
+- Modify: `docs/vulkan-support.md` (replay, no conflict)
+- Modify: `README.md` (replay, no conflict)
+- Modify: `tests/api_test.cpp` (replay, no conflict)
+- Modify: `tests/CMakeLists.txt` (replay. The stop at `7c85204` is resolved in step 11.)
+- Modify: `tests/startup_failures_test.cpp` (replay. The stop at `7c85204` is resolved in step 11.)
+- Create: `tests/timestamp_calibration_test.cpp` (through the rebase, unchanged)
+- Create: `tests/fragment_barycentric.slang` (through the rebase, unchanged)
+- Create: `tests/fragment_barycentric_test.cpp` (through the rebase, unchanged)
+
+No step writes a file of the topics by hand. The helper scripts of step 2 live in the scratch directory, outside both worktrees.
 
 **Interfaces:**
 - Consumes: branch `petafab` and the tags `pre-wsi-sync/calibrated-timestamps` and `pre-wsi-sync/feature-nga-col.57-fragment-barycentric` (source: Task 1 Produces).
@@ -2805,6 +2818,526 @@ Expected: no status line, then the new tip. No commit beyond the rebase: the reb
 **Assumptions:**
 - A1: `feature/nga-col.57-fragment-barycentric` is cut from `calibrated-timestamps`, because both change the size of `enabled_device_extensions` (source: `CLAUDE.md` row of that topic).
 - A2: the worktrees `.worktrees/calibrated-timestamps` and `.worktrees/feature/nga-col.57-fragment-barycentric` are clean when the task starts. The second is the worktree of the session that wrote this plan, so check that no session still works in it (`worktree-owners`).
+  - absorbed: both worktrees were clean on 2026-12-13, but `worktree-owners` lists the live, idle session `upstream-sync-check` with the second worktree as its cwd. The owner approved the rebase of that branch while the session stays. Step 1 lists the owners, and step 10 checks again that the worktree is clean right before the rebase moves the branch, and stops on any other owner.
+
+A1 holds: `pre-wsi-sync/feature-nga-col.57-fragment-barycentric` is one commit, `7c85204`, on `pre-wsi-sync/calibrated-timestamps`. `calibrated-timestamps` grows `enabled_device_extensions` from 10 to 11 entries and `7c85204` grows it to 12. No other replayed topic changes the list: on 2026-12-13 each of them has the 10 entries of `petafab` (step 16 checks it again).
+
+**What the trial showed** (detached scratch worktrees, rerere off, 2026-12-13, against `petafab` `ee7545d`):
+- `git rebase petafab` of `pre-wsi-sync/calibrated-timestamps` stops three times, each time at one conflict block in `create_device` of `src/NoGraphicsAPI.cpp`, and nowhere else. The cause is one upstream change: `f45c288` presents on Linux and removes the `#if defined(_WIN32)` above `if (presentation)` in the extension list. Each topic commit carries that `#if` as context or as a line next to its own line.
+  - `285e718`: `petafab`'s side is empty, the commit side is its `selected.calibrated_timestamps_extension` line plus `#if defined(_WIN32)`. The resolution keeps the line and drops the `#if`.
+  - `cf6d7d7`: `petafab`'s side is the line of `285e718`, the commit side is its KHR-only `calibrated_timestamps` line plus the `#if`. The resolution takes the KHR-only line and drops the `#if`.
+  - `b4a2007`: the commit moves that line up, below the descriptor heap or buffer choice, and that part applies. In the block, `petafab`'s side is the old line and the commit side is the `#if`. The resolution keeps neither.
+  - `a663230` and `5600614` (Metal and its docs) replay with no conflict. `petafab` changed `src/NoGraphicsAPIMetal.mm` in one line only, `.storage_root16 = true,` at the end of the caps block.
+- The result has the tree `2426e9dc8685bf2eb416e23c2696c8859526cfbe`. The changed patch lines in the range-diff are 0: every difference is a context line. `git diff --stat petafab <result>` is `8 files changed, 191 insertions(+), 1 deletion(-)`, as `git diff --stat 0e1ef38 pre-wsi-sync/calibrated-timestamps` is. The extension list holds 11 entries, 11 pushes and no preprocessor line.
+- `git rebase --onto <result> pre-wsi-sync/calibrated-timestamps` of `pre-wsi-sync/feature-nga-col.57-fragment-barycentric` stops once, at `7c85204`, with one block in each of two files. `tests/CMakeLists.txt`: `ee7545d` adds `test_root_storage16` to `descriptor_buffer_tests` where the commit adds `test_fragment_barycentric`; both stay. `tests/startup_failures_test.cpp`: `ee7545d` resets `enabled_uniform_buffer16` in `test_vkCreateDevice` where the commit resets its barycentric state; both stay, the line of upstream first. The result has the tree `a1f199ad90b6f8878b6c091e802ef987766379cd`, and its range-diff shows 4 changed patch lines, all of the `descriptor_buffer_tests` line.
+- In Debug builds with the gate flags, under Wayland, 0 warnings: `test_api`, `test_timestamp_calibration` and `test_presentation` passed on the first result. `test_api`, `test_timestamp_calibration`, `test_fragment_barycentric`, `test_fragment_barycentric_descriptor_buffer`, `test_root_storage16_descriptor_buffer`, `test_startup_failures` and `test_presentation` passed on the second. `test_startup_failures` and `test_timestamp_calibration` passed in a Release build of the second. Both mutants of steps 9 and 15 were `KILLED`. `git merge-tree` of each result was clean against `validation-forwarding`, `linux-wsi`, `device-lost`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats` and `imgui-backend` as they stood on 2026-12-13.
+
+**A second `VK_KHR_calibrated_timestamps` on Linux.** With relative present, `petafab` enables `VK_KHR_calibrated_timestamps` in the presentation block, and the topic enables it on its own line too. On the old base only Windows had the presentation block, and the message of `285e718` recorded the repeated name there, with the reading that no valid usage rule of `VkDeviceCreateInfo` forbids it. Linux now has the block as well, and this machine offers `VK_EXT_present_timing`. `test_presentation` passed in the trial, with the validation failure pattern of its CTest registration. The task keeps the line as the topic has it, and the paragraph of step 4 records the new case. It adds no dedup: that would change the topic beyond the replay (Global Constraints).
+
+**The Metal part.** `calibrate_timestamps` of `src/NoGraphicsAPIMetal.mm` and its `.calibrated_timestamps = true,` caps line replay with no conflict. The Metal backend is adapted by reading and not compiled: this host has no Metal toolchain, and the owner has no Mac. Step 7 reads the replayed file: one definition, one `sampleTimestamps` call, and the designators of the Metal caps block in the field order of `DeviceCaps` after `petafab` added `storage_root16`.
+
+The rebases run with `-c rerere.enabled=false`, as in Tasks 5 and 7: each stop is a conflict with the new base, so nothing in the `rr-cache` applies, and nothing is recorded there. A commit made during a stopped rebase takes the committer as author and date, so each stop passes `--author` and `--date` of its original commit.
+
+The task writes no new assertion: it replays tests and code. The two mutants prove that the replayed tests still read the resolved code. The first drops the calibrated extension line that steps 4 to 6 placed, and `test_timestamp_calibration` must stop on its skip line. The second drops the barycentric extension, and the check of `7c85204` in `test_startup_failures` must fail, which proves that the resolved `test_vkCreateDevice` still reads the extension list.
+
+A mutant leaves a stale binary in its build directory: `mutate.sh` restores the source file, but the target is not built again. So each mutant step comes after the last test run of its build directory, and the Release build of step 14 uses a directory of its own.
+
+Each step sets its own variables, because the shell of one Bash call does not reach the next one. Step 2 writes the path of the scratch directory to `.git/nga-wsi-sync-task8` of the main checkout, and later steps read it back.
+
+- [ ] **Step 1: Check the worktrees and record the old state**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+C=$M/.worktrees/calibrated-timestamps
+N=$M/.worktrees/feature/nga-col.57-fragment-barycentric
+git -C "$C" status --porcelain
+git -C "$C" rev-parse --abbrev-ref HEAD
+git -C "$N" status --porcelain
+git -C "$N" rev-parse --abbrev-ref HEAD
+git -C "$M" rev-parse 'pre-wsi-sync/calibrated-timestamps^{commit}' calibrated-timestamps
+git -C "$M" rev-parse 'pre-wsi-sync/feature-nga-col.57-fragment-barycentric^{commit}' feature/nga-col.57-fragment-barycentric
+git -C "$M" merge-base --is-ancestor petafab calibrated-timestamps; echo "anc=$?"
+git -C "$M" rev-list --count 0e1ef38..calibrated-timestamps
+git -C "$M" rev-list --count calibrated-timestamps..feature/nga-col.57-fragment-barycentric
+git -C "$M" rev-parse --short petafab
+test -e "$M/.git/nga-wsi-sync-task8" && echo "LEFTOVER: $(cat "$M/.git/nga-wsi-sync-task8")"
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+worktree-owners --json "$M" | python3 -c '
+import json, sys
+for tree in json.load(sys.stdin)["worktrees"]:
+    name = tree["path"].split("/.worktrees/", 1)[-1]
+    if name in ("calibrated-timestamps", "feature/nga-col.57-fragment-barycentric"):
+        owners = [owner["kind"] + ":" + str(owner.get("session_title")) + ":" + str(owner.get("description")) for owner in tree["owners"] if owner["state"] == "live"]
+        print(name, "dirty=" + str(tree["dirty"]), "owners=" + ",".join(owners))
+'
+```
+
+Expected: no status line, `calibrated-timestamps`, no status line, `feature/nga-col.57-fragment-barycentric`. Then `b4a2007e14f2f26aaad634cb24cec1a5a9afc2d0` twice and `7c852046953c4d694a2c9d95dd8d23461b3b6006` twice. `anc=1` (before; step 7 prints `0`). `5`, `1`, `ee7545d`. No `LEFTOVER:` line. `wayland=<name>`. Last, two owner lines: `calibrated-timestamps dirty=0 owners=` and `feature/nga-col.57-fragment-barycentric dirty=0 owners=session:upstream-sync-check:None`, or `owners=` when that session has ended. The owner approved the rebase while `upstream-sync-check` stays (A2). Stop and report when a status line prints, a sha differs, `petafab` is not `ee7545d`, a `LEFTOVER:` line prints (an earlier run did not finish: read it before you go on), `wayland=` is missing (Global Constraints), or an owner line names any other live session or subagent, apart from an entry of your own dispatch.
+
+- [ ] **Step 2: Make the scratch directory and write the helper scripts**
+
+`resolve.py` resolves one planned stop: it checks the commit at which the rebase stopped, the set of conflicted files and both sides of each block against the trial, writes the resolution, stages the file and writes the commit message. The message is the original message plus one paragraph, placed before the attribution paragraph of the original when it has one, and the attribution lines of your session go at the end of that paragraph (Global Constraints). `listcheck.py` reads the extension list of `create_device`. `metalcheck.py` reads the Metal part.
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "S=$S"
+echo "$S" > "$M/.git/nga-wsi-sync-task8"
+cat > "$S/resolve.py" <<'EOF'
+#!/usr/bin/env python3
+"""Resolve one stop of the Task 8 replay, stage it, and write its commit message.
+
+Usage: python3 resolve.py <commit> <message file> <task bead> <attribution line>...
+Run it from the root of the worktree that holds the stopped rebase.
+"""
+import re
+import subprocess
+import sys
+
+CAL_SELECTED = ('    if (selected.calibrated_timestamps_extension) enabled_device_extensions[enabled_device_extension_count++] = '
+                'selected.calibrated_timestamps_extension;\n')
+CAL_KHR = '    if (calibrated_timestamps) enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;\n'
+WIN32 = '#if defined(_WIN32)\n'
+UNIFORM_RESET = '    enabled_uniform_buffer16 = VK_FALSE;\n'
+BARYCENTRIC_RESET = ('    enabled_barycentric = VK_FALSE;\n'
+                     '    enabled_geometry_shader = VK_FALSE;\n'
+                     '    enabled_barycentric_extension = false;\n'
+                     '    for (uint32 index = 0; index < info->enabledExtensionCount; ++index)\n'
+                     '        enabled_barycentric_extension |= !strcmp(info->ppEnabledExtensionNames[index], '
+                     'VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);\n')
+LIST = '    list(APPEND descriptor_buffer_tests test_texture_views {})\n'
+
+# Each stop: the conflict blocks as (path, petafab side, commit side, result), and the paragraph of the message.
+STOPS = {
+    '285e718': (
+        [('src/NoGraphicsAPI.cpp', '', CAL_SELECTED + WIN32, CAL_SELECTED)],
+        'Replayed onto petafab ee7545d ({bead}). Resolved src/NoGraphicsAPI.cpp:\n'
+        'upstream f45c288 presents on Linux and removes the #if defined(_WIN32)\n'
+        'around the presentation extensions of create_device, so the resolution\n'
+        'keeps the calibrated extension line of this commit without that #if.\n'
+        'With relative present, petafab enables VK_KHR_calibrated_timestamps on\n'
+        'Linux as well now, so the name can appear twice there too.\n'),
+    'cf6d7d7': (
+        [('src/NoGraphicsAPI.cpp', CAL_SELECTED, CAL_KHR + WIN32, CAL_KHR)],
+        'Replayed onto petafab ee7545d ({bead}). Resolved src/NoGraphicsAPI.cpp:\n'
+        'upstream f45c288 removes the #if defined(_WIN32) around the presentation\n'
+        'extensions of create_device, so the resolution takes the KHR-only\n'
+        'extension line of this commit without that #if.\n'),
+    'b4a2007': (
+        [('src/NoGraphicsAPI.cpp', CAL_KHR, WIN32, '')],
+        'Replayed onto petafab ee7545d ({bead}). Resolved src/NoGraphicsAPI.cpp:\n'
+        'this commit moves the calibrated extension line up, after the choice\n'
+        'between the descriptor heap and the descriptor buffer extension, and\n'
+        'upstream f45c288 removes the #if defined(_WIN32) below the old line, so\n'
+        'the resolution keeps neither line.\n'),
+    '7c85204': (
+        [('tests/CMakeLists.txt', LIST.format('test_root_storage16'), LIST.format('test_fragment_barycentric'),
+          LIST.format('test_root_storage16 test_fragment_barycentric')),
+         ('tests/startup_failures_test.cpp', UNIFORM_RESET, BARYCENTRIC_RESET, UNIFORM_RESET + BARYCENTRIC_RESET)],
+        'Replayed onto petafab ee7545d and the replayed calibrated-timestamps\n'
+        '({bead}). Resolved tests/CMakeLists.txt: upstream ee7545d adds\n'
+        'test_root_storage16 to descriptor_buffer_tests where this commit adds\n'
+        'test_fragment_barycentric; both stay. Resolved\n'
+        'tests/startup_failures_test.cpp: upstream ee7545d resets\n'
+        'enabled_uniform_buffer16 in test_vkCreateDevice where this commit resets\n'
+        'the barycentric state; both stay, the line of upstream first.\n'),
+}
+
+
+def git(*args):
+    return subprocess.run(('git',) + args, check=True, capture_output=True, text=True).stdout
+
+
+def resolve(path, ours, theirs, result):
+    text = open(path).read()
+    blocks = list(re.finditer(r'<<<<<<< [^\n]*\n(.*?)(?:\|\|\|\|\|\|\| [^\n]*\n.*?)?=======\n(.*?)>>>>>>> [^\n]*\n', text, re.S))
+    assert len(blocks) == 1, f'{path}: {len(blocks)} conflict blocks, expected 1'
+    block = blocks[0]
+    assert block.group(1) == ours, f'{path}: unexpected petafab side:\n{block.group(1)}'
+    assert block.group(2) == theirs, f'{path}: unexpected commit side:\n{block.group(2)}'
+    open(path, 'w').write(text[:block.start()] + result + text[block.end():])
+    git('add', path)
+    print(f'resolved {path}')
+
+
+def main():
+    commit, message_path, bead, *attribution = sys.argv[1:]
+    assert commit in STOPS, f'no stop is planned at {commit}'
+    assert bead and '<' not in bead, 'pass the id of this task'
+    assert attribution and all(line.startswith(('Co-Authored-By: ', 'Claude-Session: ')) for line in attribution), \
+        'pass the attribution lines of your session'
+    stopped = git('rev-parse', 'REBASE_HEAD').strip()
+    assert stopped.startswith(commit), f'the rebase stopped at {stopped}, expected {commit}'
+    blocks, paragraph = STOPS[commit]
+    unmerged = sorted(git('diff', '--name-only', '--diff-filter=U').split())
+    assert unmerged == sorted(block[0] for block in blocks), f'unmerged files: {unmerged}'
+    for path, ours, theirs, result in blocks:
+        resolve(path, ours, theirs, result)
+    parts = git('log', '-1', '--format=%B', commit).rstrip('\n').split('\n\n')
+    added = paragraph.format(bead=bead).rstrip('\n')
+    if parts[-1].startswith('Co-Authored-By: '):
+        trailer = parts[-1].split('\n')
+        parts[-1:] = [added, '\n'.join(trailer + [line for line in attribution if line not in trailer])]
+    else:
+        parts += [added, '\n'.join(attribution)]
+    open(message_path, 'w').write('\n\n'.join(parts) + '\n')
+    print(f'message {message_path}')
+
+
+main()
+EOF
+cat > "$S/listcheck.py" <<'EOF'
+import re
+import sys
+
+lines = sys.stdin.read().split('\n')
+start = [index for index, line in enumerate(lines) if line.startswith('    const char* enabled_device_extensions[')]
+end = [index for index, line in enumerate(lines) if line.startswith('    const VkDeviceCreateInfo device_info{')]
+assert len(start) == 1 and len(end) == 1, f'{len(start)} lists, {len(end)} create infos'
+body = lines[start[0]:end[0]]
+size = int(re.match(r'    const char\* enabled_device_extensions\[([0-9]+)\]\{\};', body[0]).group(1))
+pushes = sum(line.count('enabled_device_extensions[enabled_device_extension_count++]') for line in body)
+directives = sum(1 for line in body if line.lstrip().startswith('#'))
+print(f'size={size} pushes={pushes} directives={directives}')
+EOF
+cat > "$S/metalcheck.py" <<'EOF'
+import re
+import subprocess
+import sys
+
+ref = sys.argv[1]
+
+
+def show(path):
+    return subprocess.run(['git', 'show', f'{ref}:{path}'], check=True, capture_output=True, text=True).stdout
+
+
+header = show('include/NoGraphicsAPI/NoGraphicsAPI.hpp')
+caps = header[header.index('struct DeviceCaps\n'):]
+caps = caps[:caps.index('\n};\n')]
+fields = re.findall(r'^    (?!//)[^=\n]*?([a-z0-9_]+) = ', caps, re.M)
+metal = show('src/NoGraphicsAPIMetal.mm')
+block = metal[metal.index('        device->caps = {\n'):]
+block = block[:block.index('\n        };\n')]
+used = re.findall(r'^            \.([a-z0-9_]+) = ', block, re.M)
+positions = [fields.index(name) for name in used]
+print(f'metal caps in DeviceCaps order={positions == sorted(positions)} calibrated after={used[used.index("calibrated_timestamps") - 1]}')
+print(f'definitions={len(re.findall(r"^TimestampCalibration calibrate_timestamps[(]Device[*] device[)] noexcept$", metal, re.M))}')
+print(f'sampleTimestamps={metal.count("[device->metal sampleTimestamps:&cpu gpuTimestamp:&gpu];")}')
+EOF
+ls "$S"
+cd "$M" && git show petafab:src/NoGraphicsAPI.cpp | python3 "$S/listcheck.py"
+cd "$M" && python3 "$S/metalcheck.py" pre-wsi-sync/calibrated-timestamps
+```
+
+Expected: `S=/tmp/nga-wsi-sync.<id>`, then `listcheck.py`, `metalcheck.py` and `resolve.py`, one per line. Then `size=10 pushes=10 directives=0` for `petafab`. Then, for the old topic, `metal caps in DeviceCaps order=True calibrated after=timestamp_period_ns`, `definitions=1` and `sampleTimestamps=1`. On `petafab` the same Metal check ends in `ValueError: list.index(x): x not in list`: `petafab` has no calibration.
+
+- [ ] **Step 3: Start the rebase of `calibrated-timestamps`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+if [ -n "$(git status --porcelain)" ]; then echo "DIRTY: stop"; else git -c rerere.enabled=false rebase petafab 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"; fi
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+grep -cE '^(<<<<<<<|>>>>>>>) ' src/NoGraphicsAPI.cpp
+```
+
+Expected: `Could not apply 285e718... # feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)`, `rebase=1`, `285e718`, `src/NoGraphicsAPI.cpp` and `2` (one conflict block). A `DIRTY:` line, or a stop at another commit, another file or another count means that the tree changed since the trial: stop and report, and leave the rebase as it is.
+
+- [ ] **Step 4: Resolve `285e718` and continue**
+
+Replace `'<task bead>'` with the id of this task, and `'<Co-Authored-By line>'` and `'<Claude-Session line>'` with the two attribution lines that your session carries, each as one argument. Steps 5, 6 and 11 take the same three values.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+python3 "$S/resolve.py" 285e718 "$S/msg" '<task bead>' '<Co-Authored-By line>' '<Claude-Session line>' || { echo "STOP: resolve.py failed"; exit 1; }
+grep -cE '^(<<<<<<<|>>>>>>>) ' src/NoGraphicsAPI.cpp
+grep -c '^Replayed onto petafab ee7545d (' "$S/msg"
+git -c rerere.enabled=false commit -q -F "$S/msg" --author="$(git log -1 --format='%an <%ae>' 285e718)" --date="$(git log -1 --format=%aI 285e718)"; echo "commit=$?"
+git log -1 --format='%an|%aI|%s'
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+```
+
+Expected: `resolved src/NoGraphicsAPI.cpp`, `message /tmp/nga-wsi-sync.<id>/msg`, `0` (step 3: `2`), `1` (the original message holds `0`), `commit=0`, `hohounk|2026-10-26T12:03:21+02:00|feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)`. Then `a663230` and `5600614` replay with no stop, and the rebase stops at the next planned commit: `Could not apply cf6d7d7... # refactor(vulkan): query the time domains once for the selected device, KHR only (nga-col.7)`, `continue=1`, `cf6d7d7` and `src/NoGraphicsAPI.cpp`. An `AssertionError` names the part that differs from the trial, or a placeholder that was not replaced, and `STOP: resolve.py failed` follows it: nothing is committed and the rebase stays stopped. Stop and report it. The pre-commit hook rejects staged conflict markers: if it does, stop and report.
+
+- [ ] **Step 5: Resolve `cf6d7d7` and continue**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+python3 "$S/resolve.py" cf6d7d7 "$S/msg" '<task bead>' '<Co-Authored-By line>' '<Claude-Session line>' || { echo "STOP: resolve.py failed"; exit 1; }
+grep -cE '^(<<<<<<<|>>>>>>>) ' src/NoGraphicsAPI.cpp
+grep -c '^Replayed onto petafab ee7545d (' "$S/msg"
+git -c rerere.enabled=false commit -q -F "$S/msg" --author="$(git log -1 --format='%an <%ae>' cf6d7d7)" --date="$(git log -1 --format=%aI cf6d7d7)"; echo "commit=$?"
+git log -1 --format='%an|%aI|%s'
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+```
+
+Expected: `resolved src/NoGraphicsAPI.cpp`, `message /tmp/nga-wsi-sync.<id>/msg`, `0`, `1`, `commit=0`, `hohounk|2026-10-26T12:31:26+02:00|refactor(vulkan): query the time domains once for the selected device, KHR only (nga-col.7)`. Then `Could not apply b4a2007... # refactor(vulkan): place the calibration members away from lines that other topics edit`, `continue=1`, `b4a2007` and `src/NoGraphicsAPI.cpp`. An `AssertionError` or another stop: stop and report.
+
+- [ ] **Step 6: Resolve `b4a2007` and finish the rebase**
+
+`b4a2007` has no attribution paragraph, so `resolve.py` adds the paragraph and then your attribution lines as a last paragraph of their own.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+python3 "$S/resolve.py" b4a2007 "$S/msg" '<task bead>' '<Co-Authored-By line>' '<Claude-Session line>' || { echo "STOP: resolve.py failed"; exit 1; }
+grep -cE '^(<<<<<<<|>>>>>>>) ' src/NoGraphicsAPI.cpp
+grep -c '^Replayed onto petafab ee7545d (' "$S/msg"
+git -c rerere.enabled=false commit -q -F "$S/msg" --author="$(git log -1 --format='%an <%ae>' b4a2007)" --date="$(git log -1 --format=%aI b4a2007)"; echo "commit=$?"
+git log -1 --format='%an|%aI|%s'
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git status --porcelain
+rm "$S/msg"
+```
+
+Expected: `resolved src/NoGraphicsAPI.cpp`, `message /tmp/nga-wsi-sync.<id>/msg`, `0`, `1`, `commit=0`, `hohounk|2026-10-26T14:03:25+02:00|refactor(vulkan): place the calibration members away from lines that other topics edit`, then `Successfully rebased and updated refs/heads/calibrated-timestamps.`, `continue=0`, and no status line.
+
+- [ ] **Step 7: Check the replayed `calibrated-timestamps`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task8")
+cd "$M"
+git merge-base --is-ancestor petafab calibrated-timestamps; echo "anc=$?"
+git rev-list --count petafab..calibrated-timestamps
+git range-diff --no-color petafab pre-wsi-sync/calibrated-timestamps calibrated-timestamps | grep -E '^[0-9]+: '
+git range-diff --no-color petafab pre-wsi-sync/calibrated-timestamps calibrated-timestamps | grep -cE '^    [-+][-+]'
+git rev-parse 'calibrated-timestamps^{tree}'
+git diff --stat petafab calibrated-timestamps | tail -1
+git diff --stat 0e1ef38 pre-wsi-sync/calibrated-timestamps | tail -1
+git log --format=%B petafab..calibrated-timestamps | grep -c '^Replayed onto petafab ee7545d ('
+git show calibrated-timestamps:src/NoGraphicsAPI.cpp | python3 "$S/listcheck.py"
+git show pre-wsi-sync/calibrated-timestamps:src/NoGraphicsAPI.cpp | python3 "$S/listcheck.py"
+git show calibrated-timestamps:src/NoGraphicsAPI.cpp | grep -c 'if (calibrated_timestamps) enabled_device_extensions\[enabled_device_extension_count++\] = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;'
+python3 "$S/metalcheck.py" calibrated-timestamps
+git rev-parse 'pre-wsi-sync/calibrated-timestamps^{commit}'
+```
+
+Expected: `anc=0` (step 1 printed `1`). `5`. The five range-diff lines, with the new shas in place of `<new>`:
+
+```
+1:  285e718 ! 1:  <new> feat(vulkan): pair a GPU tick with the host clock through VK_KHR_calibrated_timestamps (nga-col.7)
+2:  a663230 = 2:  <new> feat(metal): pair a GPU tick with the CPU clock through sampleTimestamps (nga-col.7)
+3:  5600614 = 3:  <new> docs(api): name no clock behind the Metal CPU timestamp (nga-col.7)
+4:  cf6d7d7 ! 4:  <new> refactor(vulkan): query the time domains once for the selected device, KHR only (nga-col.7)
+5:  b4a2007 ! 5:  <new> refactor(vulkan): place the calibration members away from lines that other topics edit
+```
+
+Then `0`: no patch line of the topic changed, only context lines and the three messages. Then `2426e9dc8685bf2eb416e23c2696c8859526cfbe`, the tree of the trial. Then ` 8 files changed, 191 insertions(+), 1 deletion(-)` twice: the replay adds what the old topic added to its old base. `3` (before: `0`). `size=11 pushes=11 directives=0` for the replay, and `size=11 pushes=11 directives=2` for the old tag: the `#if` and `#endif` that `petafab` removed stay removed. `1`. `metal caps in DeviceCaps order=True calibrated after=timestamp_period_ns`, `definitions=1` and `sampleTimestamps=1`. Last, `b4a2007e14f2f26aaad634cb24cec1a5a9afc2d0`: the tag still holds the old tip. A tree other than the trial's means that a resolution differs: stop and report `git diff 2426e9dc8685bf2eb416e23c2696c8859526cfbe calibrated-timestamps`.
+
+- [ ] **Step 8: Build `calibrated-timestamps` and run its tests under Wayland**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8); echo "S=$S"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$S/cal" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$S/cal.cfg" 2>&1 && echo cfg=ok
+cmake --build "$S/cal" --target test_api test_timestamp_calibration test_presentation > "$S/cal.build" 2>&1; echo build=$?
+grep -c 'warning:' "$S/cal.build"
+ctest --test-dir "$S/cal" -R '^test_(api|timestamp_calibration|presentation)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|Skipped'
+"$S/cal/tests/test_timestamp_calibration" 2>&1 | grep -E '^(FAILED|SKIP)|failures$'; echo "rc=${PIPESTATUS[0]}"
+```
+
+Expected: `S=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, `0` warnings, three `Passed` lines (`test_presentation`, `test_api`, `test_timestamp_calibration`) and `100% tests passed, 0 tests failed out of 3`. Then `Timestamp calibration: 0 failures` with no `FAILED:` or `SKIP:` line, and `rc=0`. A `***Skipped` or `Failed` line fails the step: this machine offers `VK_KHR_calibrated_timestamps` with both time domains, and `test_presentation` presents under Wayland (trial of 2026-12-13). When `build` is not 0 because the target `test_presentation` is unknown, the configure found neither Xlib nor Wayland: read `$S/cal.cfg` and report.
+
+- [ ] **Step 9: Prove that the resolved extension line turns the calibration on**
+
+Run with a 600000 ms Bash timeout. The mutant disables the calibrated extension line that steps 4 to 6 placed. The device then has no `vkGetCalibratedTimestampsKHR`, `DeviceCaps::calibrated_timestamps` is false, and the test exits 77 on its skip line.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/calibrated-timestamps
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $S/cal --target test_timestamp_calibration >/dev/null && $S/cal/tests/test_timestamp_calibration" \
+    --expect '^SKIP: calibrated timestamps are unavailable on this device' \
+    --edit src/NoGraphicsAPI.cpp 'if (calibrated_timestamps) enabled_device_extensions' 'if (false) enabled_device_extensions'
+git status --porcelain
+```
+
+Expected: first line `KILLED`, then `exit 77` and the matched line `SKIP: calibrated timestamps are unavailable on this device.`, and no status line. `SURVIVED` or `WRONG REASON` is a finding: stop and report. Any exit 2 verdict follows `writing-plans` § Remember: `CONTROL RED` means step 8 did not leave a green build, and `RUNNING` or `JOURNAL EXISTS` says what to do with the lock. The binary in `$S/cal` is stale after this call, and no later step runs it.
+
+- [ ] **Step 10: Check the `nga-col.57` worktree again and start its rebase**
+
+The live session `upstream-sync-check` has this worktree as its cwd. The owner approved the rebase. The command checks that the worktree is clean right before the rebase moves the branch, and lists the owners again.
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+cd "$M/.worktrees/feature/nga-col.57-fragment-barycentric"
+worktree-owners --json "$M" | python3 -c '
+import json, sys
+for tree in json.load(sys.stdin)["worktrees"]:
+    if tree["path"].split("/.worktrees/", 1)[-1] == "feature/nga-col.57-fragment-barycentric":
+        print("owners=" + ",".join(owner["kind"] + ":" + str(owner.get("session_title")) + ":" + str(owner.get("description")) for owner in tree["owners"] if owner["state"] == "live"))
+'
+git rev-parse HEAD
+if [ -n "$(git status --porcelain)" ]; then echo "DIRTY: stop"; else git -c rerere.enabled=false rebase --onto calibrated-timestamps pre-wsi-sync/calibrated-timestamps 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"; fi
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+grep -cE '^(<<<<<<<|>>>>>>>) ' tests/CMakeLists.txt tests/startup_failures_test.cpp
+```
+
+Expected: `owners=session:upstream-sync-check:None` or `owners=`. Then `7c852046953c4d694a2c9d95dd8d23461b3b6006`. Then `Could not apply 7c85204... # feat(vulkan): require fragment shader barycentrics and geometryShader (nga-col.57)`, `rebase=1`, `7c85204`, the two files `tests/CMakeLists.txt` and `tests/startup_failures_test.cpp`, and `tests/CMakeLists.txt:2` and `tests/startup_failures_test.cpp:2` (one block each). Stop before the rebase and report when the owner line names any other live session or subagent, apart from an entry of your own dispatch, or when the sha differs. A `DIRTY:` line means that someone changed the worktree since step 1: the rebase did not start, so stop and report. Another stop, file or count: stop and report, and leave the rebase as it is.
+
+- [ ] **Step 11: Resolve `7c85204` and finish the rebase**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/feature/nga-col.57-fragment-barycentric
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+python3 "$S/resolve.py" 7c85204 "$S/msg" '<task bead>' '<Co-Authored-By line>' '<Claude-Session line>' || { echo "STOP: resolve.py failed"; exit 1; }
+grep -cE '^(<<<<<<<|>>>>>>>) ' tests/CMakeLists.txt tests/startup_failures_test.cpp
+grep -c '^Replayed onto petafab ee7545d and the replayed calibrated-timestamps$' "$S/msg"
+git -c rerere.enabled=false commit -q -F "$S/msg" --author="$(git log -1 --format='%an <%ae>' 7c85204)" --date="$(git log -1 --format=%aI 7c85204)"; echo "commit=$?"
+git log -1 --format='%an|%aI|%s'
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git status --porcelain
+rm "$S/msg"
+```
+
+Expected: `resolved tests/CMakeLists.txt`, `resolved tests/startup_failures_test.cpp`, `message /tmp/nga-wsi-sync.<id>/msg`, `tests/CMakeLists.txt:0` and `tests/startup_failures_test.cpp:0` (step 10: `2` each), `1` (the original message holds `0`), `commit=0`, `hohounk|2026-12-13T08:09:17+02:00|feat(vulkan): require fragment shader barycentrics and geometryShader (nga-col.57)`, then `Successfully rebased and updated refs/heads/feature/nga-col.57-fragment-barycentric.`, `continue=0`, and no status line. An `AssertionError`: stop and report it.
+
+- [ ] **Step 12: Check the replayed `feature/nga-col.57-fragment-barycentric`**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task8")
+cd "$M"
+git merge-base --is-ancestor calibrated-timestamps feature/nga-col.57-fragment-barycentric; echo "anc=$?"
+git merge-base --is-ancestor petafab feature/nga-col.57-fragment-barycentric; echo "petafab=$?"
+git rev-list --count calibrated-timestamps..feature/nga-col.57-fragment-barycentric
+git range-diff --no-color pre-wsi-sync/calibrated-timestamps..pre-wsi-sync/feature-nga-col.57-fragment-barycentric calibrated-timestamps..feature/nga-col.57-fragment-barycentric | grep -E '^[0-9]+: '
+git range-diff --no-color pre-wsi-sync/calibrated-timestamps..pre-wsi-sync/feature-nga-col.57-fragment-barycentric calibrated-timestamps..feature/nga-col.57-fragment-barycentric | grep -E '^    [-+][-+]'
+git rev-parse 'feature/nga-col.57-fragment-barycentric^{tree}'
+git diff --stat calibrated-timestamps feature/nga-col.57-fragment-barycentric | tail -1
+git diff --stat pre-wsi-sync/calibrated-timestamps pre-wsi-sync/feature-nga-col.57-fragment-barycentric | tail -1
+git show feature/nga-col.57-fragment-barycentric:src/NoGraphicsAPI.cpp | python3 "$S/listcheck.py"
+git rev-parse 'pre-wsi-sync/feature-nga-col.57-fragment-barycentric^{commit}'
+```
+
+Expected: `anc=0` and `petafab=0`. `1`. The range-diff line `1:  7c85204 ! 1:  <new> feat(vulkan): require fragment shader barycentrics and geometryShader (nga-col.57)`. Then the four changed patch lines, all of the `descriptor_buffer_tests` line:
+
+```
+    --    list(APPEND descriptor_buffer_tests test_texture_views)
+    -+    list(APPEND descriptor_buffer_tests test_texture_views test_fragment_barycentric)
+    +-    list(APPEND descriptor_buffer_tests test_texture_views test_root_storage16)
+    ++    list(APPEND descriptor_buffer_tests test_texture_views test_root_storage16 test_fragment_barycentric)
+```
+
+Then `a1f199ad90b6f8878b6c091e802ef987766379cd`, the tree of the trial. ` 7 files changed, 176 insertions(+), 4 deletions(-)` twice. `size=12 pushes=12 directives=0` (step 7 printed `size=11` for `calibrated-timestamps`). Last, `7c852046953c4d694a2c9d95dd8d23461b3b6006`: the tag still holds the old tip. Another tree: stop and report `git diff a1f199ad90b6f8878b6c091e802ef987766379cd feature/nga-col.57-fragment-barycentric`.
+
+- [ ] **Step 13: Build `feature/nga-col.57-fragment-barycentric` and run the tests of both topics under Wayland**
+
+Run with a 600000 ms Bash timeout. The build holds both topics, so it runs the tests of `calibrated-timestamps` again next to those of `7c85204`, and the descriptor buffer variants that the resolved `tests/CMakeLists.txt` line registers.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/feature/nga-col.57-fragment-barycentric
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8); echo "S=$S"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$S/bary" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$S/bary.cfg" 2>&1 && echo cfg=ok
+cmake --build "$S/bary" --target test_api test_timestamp_calibration test_fragment_barycentric test_fragment_barycentric_descriptor_buffer \
+    test_root_storage16_descriptor_buffer test_startup_failures test_presentation > "$S/bary.build" 2>&1; echo build=$?
+grep -c 'warning:' "$S/bary.build"
+ctest --test-dir "$S/bary" -R '^test_(api|timestamp_calibration|fragment_barycentric|fragment_barycentric_descriptor_buffer|root_storage16_descriptor_buffer|startup_failures|presentation)$' \
+    --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|Skipped'
+"$S/bary/tests/test_startup_failures" 2>&1 | grep -E '^FAIL|failures$'; echo "rc=${PIPESTATUS[0]}"
+```
+
+Expected: `S=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, `0` warnings, seven `Passed` lines (`test_presentation`, `test_api`, `test_fragment_barycentric`, `test_timestamp_calibration`, `test_root_storage16_descriptor_buffer`, `test_fragment_barycentric_descriptor_buffer`, `test_startup_failures`) and `100% tests passed, 0 tests failed out of 7`. Then `Startup failure returns and cleanup: 0 failures` with no `FAIL:` line, and `rc=0`. A `***Skipped` or `Failed` line fails the step (Global Constraints). One failure of `test_command_context` is not in this selection. A `test_*_descriptor_buffer` target that is unknown means that the resolution of step 11 lost a name of `descriptor_buffer_tests`: stop and report.
+
+- [ ] **Step 14: Run `test_startup_failures` and `test_timestamp_calibration` in a Release build**
+
+The gate runs `test_startup_failures` in a Release build, where `assert_vk` is a no-op, and `7c85204` adds cases to it. Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/feature/nga-col.57-fragment-barycentric
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8); echo "S=$S"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$S/rel" "${F[@]}" -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$S/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$S/rel" --target test_startup_failures test_timestamp_calibration > "$S/rel.build" 2>&1; echo build=$?
+grep -c 'warning:' "$S/rel.build"
+ctest --test-dir "$S/rel" -R '^test_(startup_failures|timestamp_calibration)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed|Skipped'
+```
+
+Expected: `S=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, `0` warnings, two `Passed` lines and `100% tests passed, 0 tests failed out of 2`.
+
+- [ ] **Step 15: Prove that the resolved `test_vkCreateDevice` still reads the extension list**
+
+Run with a 600000 ms Bash timeout. The mutant drops the barycentric extension from the device extensions. The stub of `test_vkCreateDevice`, whose reset block step 11 resolved, scans `ppEnabledExtensionNames`, so the check of `7c85204` must fail.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/feature/nga-col.57-fragment-barycentric
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $S/bary --target test_startup_failures >/dev/null && $S/bary/tests/test_startup_failures" \
+    --expect '^FAIL: the device enables fragmentShaderBarycentric, its extension, and geometryShader' \
+    --edit src/NoGraphicsAPI.cpp 'enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME;' '(void)0;'
+git status --porcelain
+```
+
+Expected: first line `KILLED`, then `exit 1` and the matched line `FAIL: the device enables fragmentShaderBarycentric, its extension, and geometryShader []`, and no status line. `SURVIVED` or `WRONG REASON` is a finding: stop and report. Any exit 2 verdict follows `writing-plans` § Remember, as in step 9. The binary in `$S/bary` is stale after this call, and no later step runs it.
+
+- [ ] **Step 16: Check the merges with the other replayed topics**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+S=$(cat "$M/.git/nga-wsi-sync-task8")
+cd "$M"
+for b in validation-forwarding linux-wsi device-lost pr/16-fixes clang-warnings debug-utils surface-formats imgui-backend; do
+    git merge-base --is-ancestor petafab "$b"; a=$?
+    git merge-tree --write-tree --name-only calibrated-timestamps "$b" > /dev/null; c=$?
+    git merge-tree --write-tree --name-only feature/nga-col.57-fragment-barycentric "$b" > /dev/null; n=$?
+    echo "$b ancestor=$a calibrated=$c nga-col.57=$n $(git show "$b":src/NoGraphicsAPI.cpp | python3 "$S/listcheck.py")"
+done
+```
+
+Expected: eight lines, each `<branch> ancestor=0 calibrated=0 nga-col.57=0 size=10 pushes=10 directives=0`. Both replays merge clean with each topic that Tasks 2 to 7 and 9 replayed, and no other topic changes the extension list, so the 12 entries of the merged list stay enough at the `integration` merges of Task 10. A line with `ancestor=1` names a topic that its own task has not replayed yet: record "not checked" for it, for Task 10. A line with `1` in a merge column: run `git merge-tree --write-tree --name-only <replayed branch> <branch>`, record the conflicting files and the hunks for Task 10, and do not resolve them here (Global Constraints). A line with another `size` or `pushes` value: record it for Task 10, because the array of the merged result must hold every push of both topics.
+
+- [ ] **Step 17: Give both worktrees a fresh compile database**
+
+`.worktrees/calibrated-timestamps` has no compile database, and the `build-clangd/` of the `nga-col.57` worktree names the file list of the old base. Configure both, as `CLAUDE.md` section "clangd" says. Run with a 600000 ms Bash timeout:
+
+```bash
+S=$(cat /home/hoho/katsepolygon/forks/NoGraphicsAPI/.git/nga-wsi-sync-task8)
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+for w in calibrated-timestamps feature/nga-col.57-fragment-barycentric; do
+    cd "/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/$w"
+    cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$S/clangd.cfg" 2>&1 \
+      && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "$w clangd=$?"
+    git status --porcelain
+done
+```
+
+Expected: `calibrated-timestamps clangd=0` and `feature/nga-col.57-fragment-barycentric clangd=0`, and no status line. When a configure fails, read `$S/clangd.cfg`, which holds the log of the last configure, and report.
+
+- [ ] **Step 18: Clean up and record**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+tmp-rm "$(cat "$M/.git/nga-wsi-sync-task8")"
+rm "$M/.git/nga-wsi-sync-task8"
+git -C "$M/.worktrees/calibrated-timestamps" status --porcelain
+git -C "$M/.worktrees/feature/nga-col.57-fragment-barycentric" status --porcelain
+git -C "$M" rev-parse calibrated-timestamps feature/nga-col.57-fragment-barycentric
+git -C "$M" rerere status
+```
+
+Expected: no status line, then the two new tips, and no `rerere` line. No commit beyond the rebases: they rewrote the branches, and steps 4 to 6 and 11 made the four adapted commits. Append to the bd task notes:
+
+- The two tips, and the outputs of steps 7, 8, 9, 12, 13, 14, 15 and 16.
+- Each old commit of `calibrated-timestamps`: `a663230` and `5600614` replayed with no conflict and keep their messages. `285e718`, `cf6d7d7` and `b4a2007` adapted in `src/NoGraphicsAPI.cpp`, each because `petafab` `f45c288` removed the `#if defined(_WIN32)` above `if (presentation)` in the extension list of `create_device`: `285e718` and `cf6d7d7` keep their extension line without the `#if`, and `b4a2007` keeps neither line of the block. No commit dropped.
+- `7c85204` of `feature/nga-col.57-fragment-barycentric` adapted: `tests/CMakeLists.txt` keeps `test_root_storage16` of `ee7545d` next to `test_fragment_barycentric`, and `tests/startup_failures_test.cpp` keeps the `enabled_uniform_buffer16` reset of `ee7545d` before the barycentric resets. No commit dropped.
+- The Metal part: `calibrate_timestamps` and `.calibrated_timestamps = true,` of `src/NoGraphicsAPIMetal.mm` replayed with no conflict. They were adapted by reading and not compiled: this host has no Metal toolchain, and the owner has no Mac. Step 7 read one definition, one `sampleTimestamps` call, and the Metal caps designators in the field order of `DeviceCaps`.
+- `VK_KHR_calibrated_timestamps` can now appear twice in the device extensions on Linux too, with relative present. The message of the replayed `285e718` records it. `test_presentation` passed with its validation failure pattern (step 8).
+- For Task 10: Task 8 adds no window test and no CTest name. The merge-tree and list results of step 16, with any conflict or "not checked" line.
 
 ---
 
