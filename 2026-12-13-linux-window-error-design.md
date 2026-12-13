@@ -1,4 +1,29 @@
+---
+spec-review:
+  reviewers: [comprehension, zoom-out, code-reality]
+  missing: []
+  kept: 0
+  rejected: 0
+  deferred: []
+---
+
 # create_device returns an error for a malformed LinuxWindow (nga-col.67)
+
+## Outcome: not built (2026-12-13)
+
+The owner rejected this design after the review. The zoom-out review found that it reverses the decision of the nga-col.59 design,
+`2026-12-13-petafab-wsi-sync-design.md`, section Error handling: "No new runtime errors. Each `LinuxWindow` precondition stays the
+assert of upstream". It also adds a fork change to the surface code of upstream. The owner kept that decision. The reasons are a
+small fork with no sync conflicts in upstream code, and the rule of upstream AGENTS.md that documented preconditions are asserts.
+torus-engine compiles the fork with `-UNDEBUG` in every preset, so a rule that upstream makes stricter ends the torus tests at once.
+Only a rule that upstream relaxes drifts with no signal. nga-col.67 is closed as won't-do. torus-fqx.288 records `CheckWindow` as a
+deliberate copy and adds a pin-bump comparison.
+
+The review also found these defects, which the text below still holds:
+- The gate uses each name in `R` as a build target and as a test name, so three ctest names of one target fail the Release build.
+- The torus-engine tests match the detail text of `CheckWindow`, and this design leaves the fork wording open.
+- torus-engine compiles the fork with asserts in every preset, not only in Debug.
+- The gate cannot detect the `-Wswitch` warning, because the build has no `-Werror`.
 
 ## Intent
 
