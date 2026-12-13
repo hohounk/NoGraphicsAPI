@@ -2646,8 +2646,8 @@ VkExtent2D drawable_extent([[maybe_unused]] const Device& device, const VkSurfac
 
     const VkExtent2D extent = drawable_extent(*swapchain.state, capabilities);
     const uint32 variable_extent = UINT_MAX;
-    return extent.width == variable_extent ||
-           extent.height == variable_extent ||
+    return capabilities.currentExtent.width == variable_extent ||
+           capabilities.currentExtent.height == variable_extent ||
            extent.width != swapchain.width ||
            extent.height != swapchain.height ||
            capabilities.currentTransform != swapchain.transform ||
