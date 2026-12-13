@@ -10,8 +10,12 @@ The upstream coding rules apply to every change here:
 ## Branches
 
 `main` is a fast-forward mirror of `upstream/main`, and `petafab` one of
-`upstream/petafab`. Every other branch except `pr/16-device-diagnostics` is a
-patch queue on `petafab`, or on the topic that its row names. An upstream sync
+`upstream/petafab`. Each row of the table below that the replay order of
+"Upstream sync" step 3 names is a patch queue on `petafab`, or on the topic
+that its row names. `pr/16-device-diagnostics`, `plans` and `integration` are
+not queue entries. A branch with no row is not part of the fork: a scratch or
+spike branch, or a topic that left the queue and that the owner has not
+deleted yet. Its tag `pre-wsi-sync/<topic>` keeps its old tip. An upstream sync
 replays that queue onto the new `petafab` and rebuilds `integration` from the result. Between syncs, a topic
 gains new commits only.
 
@@ -169,9 +173,9 @@ it here.
    a topic, so two topics can conflict only in the merge into `integration`.
    Before the merges, run `git merge-tree --write-tree --name-only <a> <b>` for
    each pair of topics: it exits 1 on a conflict and names the files. Resolve
-   such a conflict on the later topic of the pair, in its worktree: a commit
-   there moves its lines away from the lines of the earlier topic, as
-   `validation-forwarding` does for `device-lost` and `debug-utils`. When the
+   such a conflict on one topic of the pair, in its worktree: a commit there
+   moves its lines away from the lines of the other topic, as
+   `validation-forwarding` does for `device-lost` and for `debug-utils`. When the
    two changes cannot be moved apart, cut the later topic from the earlier one,
    as `feature/nga-col.57-fragment-barycentric` is cut from
    `calibrated-timestamps`. Each merge message names each such conflict, the
