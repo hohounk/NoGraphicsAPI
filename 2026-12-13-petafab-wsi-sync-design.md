@@ -2,7 +2,7 @@
 spec-review:
   reviewers: [comprehension, zoom-out, code-reality]
   missing: []
-  kept: 20
+  kept: 27
   rejected: 0
   deferred: []
 ---
@@ -62,8 +62,9 @@ not give.
 - The fork fixes nga-col.50 in the swapchain code of upstream.
 - The window tests of the fork use the test window on the display of the
   session. They open no visible window. On this machine they must not skip.
-- The joint topics `presentation-device-lost` and `presentation-pr/16`
-  leave the queue. Their parents own their window tests.
+- Every joint topic leaves the queue: `presentation-device-lost`,
+  `presentation-pr/16` and `presentation-imgui`. Their parents own their
+  tests and examples.
 - A torus-engine bead records the migration of torus-engine from the callbacks to `LinuxWindow`.
 
 ## Non-goals
@@ -128,23 +129,27 @@ The owner chose each item below on 2026-12-13.
    - Chosen: fold `presentation-device-lost` into `device-lost` and
      `presentation-pr/16` into `pr/16-fixes`. Each parent gets its own window
      test executable that links `NoGraphicsAPI_linux_window`, which is
-     already on `petafab`.
+     already on `petafab`. The spec review then found that
+     `presentation-imgui` needed its second parent only for a validation
+     counter in the example. The author's call: fold it into `imgui-backend`
+     too, and drop that counter (see "The other topics").
    - Rejected: keep the joint topics. They existed only because their tests
      needed the callbacks of `linux-wsi` for a surface. Kept, they cost two
      hand-resolved joints at each sync.
 
 ## Design
 
-### Archive
+### Archive and rollback
 
-Before any branch moves, these tips get tags:
+Before any branch moves, each queue branch gets the tag
+`pre-wsi-sync/<topic>` on its current tip, as the sync of
+`2026-11-30-petafab-base-design.md` did with `pre-petafab/<topic>`. A `/` in
+a topic name becomes `-` in the tag. The tag of `linux-wsi` keeps the
+callback design and its tests readable for the torus-engine migration.
 
-- `archive/linux-wsi-callbacks` on `linux-wsi` (`bfdbad3`).
-- `archive/presentation-device-lost` and `archive/presentation-pr-16` on the
-  two joint topics.
-
-The tags keep the old design and its tests readable, also for the
-torus-engine migration.
+Rollback before a push: reset each queue branch to its `pre-wsi-sync/` tag,
+reset `petafab` to `0e1ef38`, and reset `integration` to its
+`pins/integration-<sha>` tag.
 
 ### New topic `validation-forwarding`
 
@@ -188,7 +193,14 @@ Linux presentation of upstream. It has two commits:
    `window->extent` when `currentExtent` is `UINT_MAX`, so its result can
    never be `UINT_MAX`. The size clauses keep `drawable_extent()`. After the
    fix, a `VK_SUBOPTIMAL_KHR` recreates a swapchain on a surface with no fixed
-   extent. This function is not part of the surface code of upstream (see
+   extent. The symptom that remains on the new base: on Wayland with Mesa
+   WSI, new dmabuf feedback (for example after a change to fullscreen) makes
+   each acquire and present return `VK_SUBOPTIMAL_KHR` with no change of
+   size. The extent compare of upstream in `acquire` does not fire, so the
+   swapchain is never recreated and direct scanout stays lost. This is
+   reasoned from the code path, not reproduced (bead nga-col.50). The
+   NVIDIA driver of this machine does not show it. The fix is one condition,
+   so the fork carries it until upstream takes it. This function is not part of the surface code of upstream (see
    Terms). No driver gives `VK_SUBOPTIMAL_KHR` on demand, and the anti-goals
    forbid a test hook. So no automated test covers this fix. The commit
    message records the gap, and the detector is review. Close nga-col.50 with
@@ -231,8 +243,8 @@ is closed as obsolete, because no application extension list is left.
 ### The other topics
 
 The replay rules of `CLAUDE.md` "Upstream sync" stay. In the replay order,
-`validation-forwarding, linux-wsi` replaces `linux-wsi`, and the joint topics
-`presentation-device-lost` and `presentation-pr/16` leave. Notes for this
+`validation-forwarding, linux-wsi` replaces `linux-wsi`, and the three joint
+topics leave. After this sync the queue has no joint topic. Notes for this
 sync:
 
 - **`upstream-test-fixes`.** `ee7545d` adds `set(CMAKE_LINK_DEPENDS_USE_LINKER
@@ -249,10 +261,13 @@ sync:
   `create_surface` or a headless surface. Their checks stay the same.
 - **`pr/16-fixes`** gets the cases of `presentation-pr/16` (`18a1a40`,
   `12ce343`) in the same way.
-- **`presentation-imgui`** stays a joint topic, made by a merge of
-  `imgui-backend` and `validation-forwarding`, not of `linux-wsi`. The
-  example counts the messages that start with `NoGraphicsAPI validation:`
-  through the error callback, so it needs the forwarding. The SDL3 ImGui
+- **`presentation-imgui`** folds into `imgui-backend`: its commits replay
+  onto `imgui-backend`, and the joint leaves the queue. Today the example
+  counts the messages that start with `NoGraphicsAPI validation:` through
+  the error callback and returns a failure exit status when the count is not
+  zero. That counter needs `validation-forwarding`. Drop the counter and its
+  exit status. Upstream already prints each message to stderr with that
+  prefix, and no gate runs the example. The SDL3 ImGui
   example keeps SDL3 for its window and its ImGui input. Its CMake still
   finds SDL3 itself, as it does today. The example fills one `LinuxWindow`
   from the SDL3 window properties `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`,
@@ -264,9 +279,10 @@ sync:
   writes `extent` from `SDL_GetWindowSizeInPixels` before each acquire. It is
   the reference code for the torus-engine migration. It must not use
   upstream's native example window, because that window has no input layer
-  for ImGui. The plan also updates assumption A3 of
-  `2026-10-28-imgui-backend.md`, which names `linux-wsi` as the source of the
-  forwarding.
+  for ImGui. The plan also updates `2026-10-28-imgui-backend.md`: assumption
+  A3, which names `linux-wsi` as the source of the forwarding, and each line
+  that names the merge of `linux-wsi` and `imgui-backend` or the callbacks as
+  the APIs that the example uses.
 - **`imgui-backend`**, `clang-warnings`, `debug-utils`, `surface-formats`,
   `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric`
   replay with the normal rules. `pr/16-fixes` and `surface-formats` touch
@@ -278,12 +294,19 @@ sync:
 
 ### Gate change
 
-- The gate runs from a session with `WAYLAND_DISPLAY` or `DISPLAY` set.
-- A skip of `test_presentation` or of a fork window test fails the gate. The
-  gate greps the ctest log for the names of these tests with `Skipped`.
+- The gate runs from a session with `WAYLAND_DISPLAY` set. The zero-extent
+  test runs on Wayland only.
+- The gate proves that the window tests ran. A missing test passes a check
+  for `Skipped`, because upstream registers `test_presentation` only when
+  `NoGraphicsAPI_linux_window` exists, and that target disappears without an
+  error when the suite configures with `NOGRAPHICSAPI_BUILD_EXAMPLES=OFF`
+  and finds neither Xlib nor Wayland. So the gate checks the ctest log for a
+  `Passed` line of `test_presentation` and of each fork window test, and a
+  missing line fails the gate.
 - The Release run also builds and runs the fork window tests, because
   `assert_vk` is a no-op under `NDEBUG`. Its `-R` regex names them next to
-  `test_startup_failures` and `test_debug_utils`.
+  `test_startup_failures` and `test_debug_utils`. Each `ctest` call of the
+  gate gets `--no-tests=error`, so a regex that matches no test fails.
 - The examples of upstream now build on Linux with `example_window_linux.cpp`
   and not with `example_window_win32.cpp`. So the rule "the only `FAILED:`
   line names `example_window_win32.cpp.o`" becomes "no `FAILED:` line, and
@@ -298,14 +321,20 @@ These changes go in the commit on `integration` that names the new queue:
 - New queue rows: `validation-forwarding` ("validation flag and forwarding
   to the error callback") and `linux-wsi` ("nga-col.50 fix and the
   zero-extent test on `LinuxWindow`").
-- Remove the rows of `presentation-device-lost` and `presentation-pr/16`.
-  The row of `presentation-imgui` names `imgui-backend` and
-  `validation-forwarding`.
+- Remove the rows of `presentation-device-lost`, `presentation-pr/16` and
+  `presentation-imgui`.
 - The replay order changes as "The other topics" says.
 - Remove the `upstream-test-fixes` row if that topic is empty.
 - The "Gate" section changes as "Gate change" says.
 - Remove the rerere text about the `linux-wsi` × `device-lost` joint and the
   `presentation-device-lost` merge.
+- Step 4 of "Upstream sync" also says that `main()` of
+  `tests/startup_failures_test.cpp` from ffe55ac is a joint that no single
+  topic holds (nga-col.33). After the replay, the plan checks whether that
+  joint still exists. `validation-forwarding`, `device-lost`,
+  `surface-formats` and `upstream-test-fixes` touch that file. Keep the
+  sentence when the joint exists, with its new commit, and remove it when it
+  does not.
 
 ## Error handling
 
