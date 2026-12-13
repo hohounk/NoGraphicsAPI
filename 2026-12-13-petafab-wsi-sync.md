@@ -2810,8 +2810,8 @@ Expected: no status line, then the new tip. No commit beyond the rebase: the reb
 
 ### Task 9: Replay `imgui-backend` and fold `presentation-imgui` into it
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branch `imgui-backend` holds its commits on top of `petafab`, plus the SDL3 ImGui example of `presentation-imgui`, which now fills a `LinuxWindow` from SDL3 window properties and has no validation counter.
 
@@ -2823,11 +2823,13 @@ Expected: no status line, then the new tip. No commit beyond the rebase: the reb
 - The owner runs the example on KDE Wayland, resizes it by hand and with `SDL_SetWindowSize(900, 600)`, and confirms that the swapchain follows the window size and the image does not stretch. The bd task notes record the answer.
 - `2026-10-28-imgui-backend.md` on branch `plans` no longer names the merge of `linux-wsi` and `imgui-backend`, `create_surface`, `SDL_Vulkan_CreateSurface` or the other callbacks as the APIs of the example. Its assumption A3 names no `linux-wsi` forwarding. The edit is one commit on `plans`.
 
-**Files (expected):**
-- Modify: the files of the `imgui-backend` commits (through the rebase)
-- Modify: `examples/imgui/imgui_example.cpp`
-- Modify: `examples/imgui/CMakeLists.txt`
-- Modify: `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans/2026-10-28-imgui-backend.md`
+**Files:**
+- Modify: `CMakeLists.txt`, `README.md`, `docs/slang.md`, `include/NoGraphicsAPI/NoGraphicsAPI.hpp`, `tests/CMakeLists.txt`, `tests/api_test.cpp`, `tools/check_root_layouts.py`, `utility/CMakeLists.txt` (replay of the 31 `imgui-backend` commits, no conflict)
+- Create: `cmake/NoGraphicsAPI_imgui.cmake`, `cmake/NoGraphicsAPI_slang_flags.cmake`, `docs/imgui.md`, `examples/NoGraphicsAPI_slang_flags.txt`, `tests/golden/imgui_backend.rgba`, `tests/imgui_backend_test.cpp`, `tools/write_imgui_spirv.py`, `tools/write_imgui_spirv_test.py`, `utility/include/NoGraphicsAPIUtility/imgui_impl_nographicsapi.h`, `utility/src/imgui_impl_nographicsapi.cpp`, `utility/src/imgui_impl_nographicsapi.slang`, `utility/src/imgui_impl_nographicsapi_shared.h`, `utility/src/imgui_impl_nographicsapi_spirv.h` (same replay)
+- Modify: `examples/CMakeLists.txt` (replay of `b0cd1f0` and `1e2fdd0`, then the Linux condition of step 6)
+- Create: `examples/imgui/CMakeLists.txt` (replay of `b0cd1f0`. No change after it: it finds SDL3 itself.)
+- Create: `examples/imgui/imgui_example.cpp` (replay of the five commits of `presentation-imgui`, then rewritten in step 6 and extended in step 9)
+- Modify: `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans/2026-10-28-imgui-backend.md` (step 13, one commit on `plans`)
 
 **Interfaces:**
 - Consumes: `LinuxWindow` and `DeviceDesc::window` (source: existing on `petafab`). The SDL3 properties named above and `SDL_GetWindowSizeInPixels` (source: `/usr/include/SDL3/SDL_video.h`). The own commits of `pre-wsi-sync/presentation-imgui` (source: Task 1 Produces).
@@ -2837,6 +2839,639 @@ Expected: no status line, then the new tip. No commit beyond the rebase: the reb
 - A1: the example today creates its surface with `SDL_Vulkan_CreateSurface` through `create_surface` and counts validation messages through the error callback (source: `examples/imgui/imgui_example.cpp` on `integration`, lines 22 and 29-69, read 2026-12-13).
 - A2: the example CMake finds SDL3 itself and does not depend on the SDL3 adapter that `903f80d` removed (source: spec, "The other topics").
 - A3: the worktree `.worktrees/imgui-backend` is clean (source: `git worktree list`, 2026-12-13).
+
+**What the trial showed** (detached scratch worktree, rerere off, 2026-12-13, against `petafab` `ee7545d`):
+- `git rebase petafab` of `pre-wsi-sync/imgui-backend` replays all 31 commits with no stop. The `range-diff` shows 30 commits `=` and one `!`: `c9af529`, whose patch is unchanged and whose context in `tests/CMakeLists.txt` now holds `petafab`'s `if(TARGET NoGraphicsAPI_linux_window)` block. No commit is dropped.
+- `git cherry-pick 264ca38..pre-wsi-sync/presentation-imgui` replays the five own commits of `presentation-imgui` (`b0cd1f0`, `013a7fc`, `e1f4751`, `1e2fdd0`, `fc31545`) with no stop, each `=` in its `range-diff`. The merge `264ca38` and the `linux-wsi` commits behind it stay out.
+- After the fold, `example_imgui` does not compile: five errors `field designator '<name>' does not refer to any field in type 'const DeviceDesc'`, for `instance_extensions`, `instance_extension_count`, `create_surface`, `drawable_extent` and `wsi_user`. That is the RED of this task. The rewrite of step 6 compiles with 0 warnings. It ran 5 seconds on Wayland (286 frames) and 5 seconds under X11 (284 frames), each with exit 0 and an empty stderr, with the validation layer on (no `CMAKE_BUILD_TYPE`, so no `NDEBUG`).
+- The examples build with the backend ON has no `FAILED:` line and builds `example_triangle`, `example_cube`, `example_deferred_renderer` and `example_imgui`. The Debug run of the 16 tests of the topic passed, with `test_imgui_spirv_embedded` skipped by its own version check (`skip: the header records slangc 2026.18.3, this host has 2026.22.1`). The topic header was written with slangc 2026.18.3, so the same skip happens on `pre-wsi-sync/imgui-backend` on this host: it is inherited and not a finding.
+- `git merge-tree` of the result was clean against `validation-forwarding`, `linux-wsi`, `device-lost`, `pr/16-fixes`, `clang-warnings`, `debug-utils` and `surface-formats` as they stood on 2026-12-13. `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric` were not replayed yet.
+
+**The example on `LinuxWindow`.** The example fills one `gpu::LinuxWindow` named `native` in `main` from the four SDL3 window properties, in the order of the SDL3 adapter that upstream `903f80d` removed: the Wayland surface first, and the X11 display and window when SDL3 runs on X11. It passes `&native` in `DeviceDesc::window`. The device keeps that pointer and reads `extent` at each `acquire`, so `native` is not a copy, lives in `main`, and outlives `destroy_device`. The frame loop writes `native.extent` from `SDL_GetWindowSizeInPixels` before each `acquire`. On Linux, `acquire` of `petafab` compares that extent with the extent of the swapchain and recreates the swapchain when they differ, so the `get_drawable_extent` call that `013a7fc` added to force a recreation goes away. The zero-size skip now reads the SDL3 size that the loop already has.
+
+The example keeps an error callback that prints each diagnostic, and skips a message that starts with `NoGraphicsAPI validation:`. Without `validation-forwarding` no such message reaches the callback. On `integration`, `validation-forwarding` forwards each validation message that the device has already printed to stderr, so the skip prints it once. There is no count and no exit status that depends on one: the exit status is 0 when ImGui initialized.
+
+`LinuxWindow` exists only under `__linux__`, so `examples/CMakeLists.txt` adds the example on Linux only, with the same `CMAKE_SYSTEM_NAME STREQUAL "Linux"` test that upstream uses there for its Linux window. `examples/imgui/CMakeLists.txt` stays as `b0cd1f0` wrote it: it finds SDL3 itself with `find_package(SDL3 REQUIRED CONFIG)`.
+
+**The size window for the owner check.** The owner check resizes the window with `SDL_SetWindowSize(900, 600)`, and the example had no way to call it. Step 9 adds a small ImGui window "Window size" that shows the window size and the swapchain size in pixels, and a button that calls `SDL_SetWindowSize(window, 900, 600)`. It is its own commit, so a reviewer can reject it apart from the adaptation.
+
+**Commits.** The rebase and the cherry-pick keep the original messages (Global Constraints). The five replayed commits of `presentation-imgui` still use the retired callbacks, so `example_imgui` builds only from the adaptation commit of step 8 on. The message of that commit says so. The test builds are not affected: no test compiles the example.
+
+This task writes no test and no assertion, so it has no mutation step. Its RED is the failed compile of step 5 and the counts that step 5 prints before the rewrite. Its GREEN is the build, the counts and the two runs of step 7.
+
+Each step sets its own variables, because the shell of one Bash call does not reach the next one. Step 5 writes the path of the scratch build directory to a file in the git dir of the worktree, and later steps read it back.
+
+- [ ] **Step 1: Check the worktree and record the old state**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$M/.worktrees/imgui-backend
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$M" rev-parse 'pre-wsi-sync/imgui-backend^{commit}' imgui-backend 'pre-wsi-sync/presentation-imgui^{commit}'
+git -C "$M" rev-parse --short petafab
+git -C "$M" merge-base --is-ancestor petafab imgui-backend; echo "anc=$?"
+git -C "$M" rev-list --count petafab..imgui-backend
+git -C "$M" rev-list --reverse 264ca387934bf1e28a01b2877f864cee543b4ee9..pre-wsi-sync/presentation-imgui
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+test -n "$DISPLAY" && echo "x11=$DISPLAY"
+test -d /tmp/imgui-ref/src || git clone -q --depth 1 --branch v1.93.0-docking https://github.com/ocornut/imgui.git /tmp/imgui-ref/src
+git -C /tmp/imgui-ref/src rev-parse HEAD
+```
+
+Expected: no status line, then `imgui-backend`. Then `68d6baf0248312118e4d44e05fabf8a38b149710` twice and `fc315451f36a6c8ed21f6880e165a3c5625de8ab`. `ee7545d`. `anc=1` (before; step 3 prints `0`). `31`. The five shas, oldest first:
+
+```
+b0cd1f002ca7d13bad8fcac7ca05dc463d59c6bc
+013a7fcb8f6da37535366320f36cb39da2bd4874
+e1f4751dcff3c1e1852aae74baf4e049ec9d9186
+1e2fdd06328034f03d3ad32878572761005a2a91
+fc315451f36a6c8ed21f6880e165a3c5625de8ab
+```
+
+Then `wayland=<name>`, `x11=<display>` and `b916186e66aa3c02b72c6ca17455516512ed8049`. When a status line prints, the first two shas differ, `petafab` is not `ee7545d`, or the list of five differs, stop and report: the trial of this task ran against that state. Without `wayland=` or `x11=`, stop: step 7 runs the example on both.
+
+- [ ] **Step 2: Rebase `imgui-backend` onto `petafab`**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+git -c rerere.enabled=false rebase petafab 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"
+git status --porcelain
+git rev-list --count petafab..HEAD
+```
+
+Expected: one line that ends with `Successfully rebased and updated refs/heads/imgui-backend.` (the progress lines `Rebasing (1/31)` and on come before it on the same line, joined by carriage returns), `rebase=0`, no status line, and `31`. The trial replayed every commit with no stop. When the rebase stops, run `git rebase --abort`, then stop and report the commit and the files of the stop: the tree changed since the trial.
+
+- [ ] **Step 3: Check the replayed commits**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab imgui-backend; echo "anc=$?"
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/imgui-backend imgui-backend | grep -E '^ *[0-9-]+: ' | awk '{print $3}' | sort | uniq -c
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/imgui-backend imgui-backend | grep -E '^ *[0-9-]+: ' | grep -v ' = '
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/imgui-backend imgui-backend | grep -cE '^    [-+][-+]'
+git -C "$M" diff --stat petafab imgui-backend | tail -1
+```
+
+Expected: `anc=0` (step 1 printed `1`). Then `1 !` and `30 =`. Then the one line, with the new sha in place of `<new>`:
+
+```
+29:  c9af529 ! 29:  <new> build(imgui): read the Slang flag file in cmake/NoGraphicsAPI_slang_flags.cmake (nga-col.43.9)
+```
+
+Then `0`: no added or removed line of any patch changed. The `!` of `c9af529` is a context line of `tests/CMakeLists.txt`, where `petafab` has `if(TARGET NoGraphicsAPI_linux_window)`. Last, `22 files changed, 2111 insertions(+), 7 deletions(-)`. Another `!` line, or a count above `0`, means that the replay changed code: stop and report the range-diff.
+
+- [ ] **Step 4: Fold the own commits of `presentation-imgui` into the topic**
+
+`264ca38` is the merge of `imgui-backend` into `presentation-imgui`. The range after it holds the five own commits and nothing of `linux-wsi`.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+git -c rerere.enabled=false cherry-pick 264ca387934bf1e28a01b2877f864cee543b4ee9..fc315451f36a6c8ed21f6880e165a3c5625de8ab > /dev/null 2>&1; echo "pick=$?"
+git status --porcelain
+git rev-list --count petafab..HEAD
+git range-diff --no-color 264ca387934bf1e28a01b2877f864cee543b4ee9..fc315451f36a6c8ed21f6880e165a3c5625de8ab HEAD~5..HEAD | grep -E '^ *[0-9-]+: '
+git diff --stat HEAD~5 HEAD
+```
+
+Expected: `pick=0`, no status line, `36`. Then five lines, with the new shas in place of `<new>`:
+
+```
+1:  b0cd1f0 = 1:  <new> feat(imgui): show the ImGui demo window in an SDL3 example (nga-col.16)
+2:  013a7fc = 2:  <new> fix(imgui): recreate the example swapchain after a window resize (nga-col.16)
+3:  e1f4751 = 3:  <new> refactor(imgui): create the example frame resources in loops (nga-col.16)
+4:  1e2fdd0 = 4:  <new> refactor(imgui): place the example subdirectory away from lines that other topics edit (nga-col.16)
+5:  fc31545 = 5:  <new> fix(imgui): pass the device root alignment in the SDL3 example (nga-col.43.12)
+```
+
+Then `examples/CMakeLists.txt | 3 +`, `examples/imgui/CMakeLists.txt | 12 +++`, `examples/imgui/imgui_example.cpp | 160 +++...` and `3 files changed, 175 insertions(+)`. When `pick` is not 0, run `git cherry-pick --abort`, then stop and report the output of `git status`: the trial picked all five with no stop.
+
+- [ ] **Step 5: See the example fail to compile on `petafab`**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+echo "$B" > "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/ex" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON \
+  -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > "$B/ex.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/ex" --target example_imgui > "$B/ex.red" 2>&1; echo "build=$?"
+grep '^FAILED:' "$B/ex.red"
+grep -oE "error: field designator '[a-z_]+' does not refer to any field in type 'const DeviceDesc'" "$B/ex.red"
+grep -cE 'create_surface|SDL_Vulkan_CreateSurface|instance_extensions|drawable_extent|validation_messages' "$W/examples/imgui/imgui_example.cpp"
+grep -cE 'SDL_PROP_WINDOW_(WAYLAND_DISPLAY|WAYLAND_SURFACE|X11_DISPLAY)_POINTER|SDL_PROP_WINDOW_X11_WINDOW_NUMBER' "$W/examples/imgui/imgui_example.cpp"
+grep -cF 'if(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")' "$W/examples/CMakeLists.txt"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=1`, one line `FAILED: [code=1] examples/imgui/CMakeFiles/example_imgui.dir/imgui_example.cpp.o`, then five errors in this order: `instance_extensions`, `instance_extension_count`, `create_surface`, `drawable_extent`, `wsi_user`. Then the RED counts: `12` (step 7: `0`), `0` (step 7: `4`) and `0` (step 7: `1`). When `cfg=ok` is missing, read `$B/ex.cfg` and report: the configure needs SDL3 with its CMake package, and Xlib or Wayland.
+
+- [ ] **Step 6: Fill a `LinuxWindow` from the SDL3 window**
+
+Replace the whole content of `examples/imgui/imgui_example.cpp` in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend` with:
+
+```cpp
+#include <NoGraphicsAPIUtility/imgui_impl_nographicsapi.h>
+#include <imgui_impl_sdl3.h>
+
+#include <SDL3/SDL.h>
+
+#include <stdio.h>
+#include <string.h>
+
+namespace
+{
+
+constexpr gpu::Format swapchain_format = gpu::Format::bgra8_srgb;
+constexpr uint32 frames_in_flight = 2;
+constexpr uint64 bump_bytes = 16ull << 20; // The vertices, indices and roots of one frame, and a new font atlas.
+
+// A device that forwards validation messages to this callback has printed them to stderr already.
+void report_error(const char* message, bool) noexcept
+{
+    if (strncmp(message, "NoGraphicsAPI validation:", 25) != 0) fprintf(stderr, "%s\n", message);
+}
+
+} // namespace
+
+int main()
+{
+    if (!SDL_Init(SDL_INIT_VIDEO))
+    {
+        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+        return 1;
+    }
+    SDL_Window* window = SDL_CreateWindow("NoGraphicsAPI ImGui", 1280, 800, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
+    if (!window)
+    {
+        fprintf(stderr, "SDL window creation failed: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+
+    // The device keeps this pointer and reads extent at each acquire, so native outlives the device.
+    const SDL_PropertiesID properties = SDL_GetWindowProperties(window);
+    gpu::LinuxWindow native{
+        .display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr),
+        .wayland_surface = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr),
+    };
+    if (!native.wayland_surface)
+    {
+        native = {
+            .display = SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr),
+            .x11_window = static_cast<unsigned long>(SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)),
+        };
+    }
+    if (!native.display || (!native.wayland_surface && !native.x11_window))
+    {
+        fprintf(stderr, "The SDL video driver %s has no Wayland or X11 window\n", SDL_GetCurrentVideoDriver());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    gpu::set_error_callback(report_error);
+    gpu::Device* device = gpu::create_device({
+        .window = &native,
+        .swapchain_format = swapchain_format,
+    }).device;
+    if (!device)
+    {
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+    printf("Using %s\n", gpu::get_device_caps(device).device_name);
+
+    gpu::TimelineSemaphore* timeline = gpu::create_timeline_semaphore(device);
+    gpu::CommandPool* pools[frames_in_flight] = {};
+    gpu::GpuHeap staging[frames_in_flight] = {};
+    for (uint32 index = 0; index < frames_in_flight; ++index)
+    {
+        pools[index] = gpu::create_command_pool(device);
+        staging[index] = gpu::create_gpu_heap(device, bump_bytes);
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui_ImplSDL3_InitForVulkan(window);
+    const ImGui_ImplNoGraphicsAPI_InitInfo init_info{.device = device, .colorFormat = swapchain_format, .framesInFlight = frames_in_flight};
+    const bool initialized = ImGui_ImplNoGraphicsAPI_Init(&init_info);
+
+    // frame counts the submitted frames. Frame value v uses pools[(v - 1) % frames_in_flight] and staging[(v - 1) % frames_in_flight].
+    uint64 frame = 0;
+    bool running = initialized;
+    while (running)
+    {
+        SDL_Event event;
+        while (SDL_PollEvent(&event))
+        {
+            ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) running = false;
+        }
+        if (!running) break;
+        // ImGui counts each built frame toward UnusedFrames, so build only a frame that is submitted.
+        int width = 0;
+        int height = 0;
+        SDL_GetWindowSizeInPixels(window, &width, &height);
+        native.extent = {.x = uint32(width), .y = uint32(height)};
+        if (!width || !height || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
+        {
+            SDL_Delay(10);
+            continue;
+        }
+
+        const uint32 slot = uint32(frame % frames_in_flight);
+        if (frame >= frames_in_flight) gpu::wait_timeline({.semaphore = timeline, .value = frame + 1 - frames_in_flight});
+        gpu::reset_command_pool(pools[slot]);
+        gpu::BumpAllocator bump(staging[slot].range, gpu::get_device_caps(device).root_alignment);
+        gpu::CommandBuffer* commands = gpu::begin_commands(pools[slot]);
+        const gpu::SwapchainFrame swapchain = gpu::acquire(commands);
+        if (!swapchain.render_view) continue;
+
+        ImGui_ImplNoGraphicsAPI_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+        ImGui::ShowDemoWindow();
+        ImGui::Render();
+        ImDrawData* draw_data = ImGui::GetDrawData();
+
+        ImGui_ImplNoGraphicsAPI_UpdateTextures(draw_data, commands, bump);
+        gpu::begin_render_pass(commands, {
+            .colors = {{.render_view = swapchain.render_view, .load = gpu::LoadOp::clear, .clear = {.x = 0.05f, .y = 0.05f, .z = 0.05f}}},
+        });
+        ImGui_ImplNoGraphicsAPI_RenderDrawData(draw_data, commands, bump);
+        gpu::end_render_pass(commands);
+        gpu::end_commands(commands);
+        ++frame;
+        gpu::submit_and_present(device, {.commands = {&commands, 1}, .completion = {.semaphore = timeline, .value = frame}});
+    }
+
+    gpu::wait_idle(device);
+    if (initialized) ImGui_ImplNoGraphicsAPI_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    for (uint32 index = 0; index < frames_in_flight; ++index)
+    {
+        gpu::destroy_gpu_heap(staging[index]);
+        gpu::destroy_command_pool(pools[index]);
+    }
+    gpu::destroy_timeline_semaphore(timeline);
+    gpu::destroy_device(device);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+
+    printf("%u frames\n", uint32(frame));
+    return initialized ? 0 : 1;
+}
+```
+
+Then add the example on Linux only:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+python3 - <<'EOF'
+path = 'examples/CMakeLists.txt'
+text = open(path).read()
+old = 'if(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND)\n    add_subdirectory(imgui)\nendif()\n'
+new = 'if(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")\n    add_subdirectory(imgui)\nendif()\n'
+assert text.count(old) == 1, f'{path}: {text.count(old)} imgui blocks, expected 1'
+open(path, 'w').write(text.replace(old, new))
+print(f'edited {path}')
+EOF
+git status --porcelain
+```
+
+Expected: `edited examples/CMakeLists.txt`, then ` M examples/CMakeLists.txt` and ` M examples/imgui/imgui_example.cpp`. An `AssertionError` means that the block that `1e2fdd0` placed differs from the trial: stop and report.
+
+- [ ] **Step 7: Build the example and run it on Wayland and X11**
+
+The window opens on the owner's desktop for 5 seconds, twice. Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake --build "$B/ex" --target example_imgui > "$B/ex.green" 2>&1; echo "build=$?"
+grep -c 'warning:' "$B/ex.green"
+grep -cE 'create_surface|SDL_Vulkan_CreateSurface|instance_extensions|drawable_extent|validation_messages' "$W/examples/imgui/imgui_example.cpp"
+grep -cE 'SDL_PROP_WINDOW_(WAYLAND_DISPLAY|WAYLAND_SURFACE|X11_DISPLAY)_POINTER|SDL_PROP_WINDOW_X11_WINDOW_NUMBER' "$W/examples/imgui/imgui_example.cpp"
+grep -cF 'if(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")' "$W/examples/CMakeLists.txt"
+grep -nF -e 'gpu::LinuxWindow native{' -e '.window = &native,' -e 'native.extent = ' -e 'gpu::acquire(commands)' -e 'gpu::destroy_device(device);' "$W/examples/imgui/imgui_example.cpp" | cut -d: -f1 | tr '\n' ' '; echo
+SDL_VIDEO_DRIVER=wayland timeout --preserve-status -k 5 -s TERM 5 "$B/ex/examples/imgui/example_imgui" > "$B/wl.out" 2> "$B/wl.err"; echo "wayland_run=$?"
+cat "$B/wl.out"; wc -l < "$B/wl.err"
+SDL_VIDEO_DRIVER=x11 timeout --preserve-status -k 5 -s TERM 5 "$B/ex/examples/imgui/example_imgui" > "$B/x11.out" 2> "$B/x11.err"; echo "x11_run=$?"
+cat "$B/x11.out"; wc -l < "$B/x11.err"
+```
+
+Expected: `build=0`, `0` warnings. The GREEN counts: `0` (step 5: `12`), `4` (step 5: `0`) and `1` (step 5: `0`). Then `41 62 107 119 150`: `native` is declared in `main` (41), its address goes to the device (62), the loop writes its extent (107) before `acquire` (119), and `native` is still in scope at `destroy_device` (150). Then `wayland_run=0`, `Using <the GPU name>`, `<N> frames` with N well above 0 (the trial had 286), and `0` stderr lines. Then the same for X11: `x11_run=0`, `Using <the GPU name>`, `<N> frames` (the trial had 284), `0`. A stderr line is a validation message or a diagnostic of the device: stop and report it with the `.err` file. `wayland_run=137` or `x11_run=137` means the example ignored SIGTERM and was killed: report it.
+
+- [ ] **Step 8: Commit the adaptation**
+
+Write the message. Replace `<task bead>` in the command with the id of this task:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+G=$(git rev-parse --absolute-git-dir)
+python3 - "$G/nga-wsi-sync-msg" '<task bead>' <<'EOF'
+import sys
+
+path, bead = sys.argv[1], sys.argv[2]
+assert bead and '<' not in bead, 'pass the id of this task'
+open(path, 'w').write(f'''fix(imgui): fill a LinuxWindow from SDL3 window properties in the example ({bead})
+
+petafab ee7545d has no WSI callbacks in DeviceDesc, so the example that
+presentation-imgui folded into this topic no longer compiled. It now fills
+one gpu::LinuxWindow from the SDL3 properties of its Wayland or X11 window
+and passes the address in DeviceDesc::window. The device reads extent from
+it at each acquire, so the LinuxWindow lives in main until after
+destroy_device, and the frame loop writes extent from
+SDL_GetWindowSizeInPixels before each acquire. On Linux, acquire recreates
+the swapchain when that extent changes, so the get_drawable_extent call of
+013a7fc goes.
+
+The count of NoGraphicsAPI validation: messages and the exit status that
+depended on it go. The count needed validation-forwarding, and the device
+prints each validation message to stderr itself. The error callback still
+skips those messages, so a device that forwards them prints each one once.
+
+LinuxWindow exists on Linux only, so examples/CMakeLists.txt adds the
+example on Linux only. The five replayed commits of presentation-imgui
+before this one still use the callbacks: example_imgui builds from this
+commit on.
+''')
+EOF
+head -n 1 "$G/nga-wsi-sync-msg"
+```
+
+Expected: the subject with the id of this task. An `AssertionError` that asks for the id means that `<task bead>` was not replaced. Then append the attribution lines that your session carries to the end of `$G/nga-wsi-sync-msg`, as a last paragraph after one empty line. Then commit:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+G=$(git rev-parse --absolute-git-dir)
+git add examples/CMakeLists.txt examples/imgui/imgui_example.cpp
+git status --porcelain
+git commit -q -F "$G/nga-wsi-sync-msg"; echo "commit=$?"
+git log -1 --format=%s
+git diff --stat HEAD~1 HEAD | tail -1
+rm "$G/nga-wsi-sync-msg"
+```
+
+Expected: `M  examples/CMakeLists.txt` and `M  examples/imgui/imgui_example.cpp`, `commit=0`, the subject, and `2 files changed, 33 insertions(+), 37 deletions(-)`. The pre-commit hook rejects staged conflict markers: if it does, stop and report.
+
+- [ ] **Step 9: Add the size window for the owner check**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+grep -cF 'SDL_SetWindowSize(window, 900, 600)' examples/imgui/imgui_example.cpp
+python3 - <<'EOF'
+path = 'examples/imgui/imgui_example.cpp'
+text = open(path).read()
+old = '        ImGui::ShowDemoWindow();\n        ImGui::Render();\n'
+new = ('        ImGui::ShowDemoWindow();\n'
+       '        ImGui::Begin("Window size");\n'
+       '        ImGui::Text("Window %d x %d pixels, swapchain %u x %u", width, height, swapchain.extent.x, swapchain.extent.y);\n'
+       '        if (ImGui::Button("SDL_SetWindowSize(900, 600)")) SDL_SetWindowSize(window, 900, 600);\n'
+       '        ImGui::End();\n'
+       '        ImGui::Render();\n')
+assert text.count(old) == 1, f'{path}: {text.count(old)} frame ends, expected 1'
+open(path, 'w').write(text.replace(old, new))
+print(f'edited {path}')
+EOF
+grep -cF 'SDL_SetWindowSize(window, 900, 600)' examples/imgui/imgui_example.cpp
+```
+
+Expected: `0` (before), `edited examples/imgui/imgui_example.cpp`, `1` (after). Then build and run it on Wayland, with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake --build "$B/ex" --target example_imgui > "$B/ex.size" 2>&1; echo "build=$?"
+grep -c 'warning:' "$B/ex.size"
+SDL_VIDEO_DRIVER=wayland timeout --preserve-status -k 5 -s TERM 5 "$B/ex/examples/imgui/example_imgui" > "$B/size.out" 2> "$B/size.err"; echo "wayland_run=$?"
+cat "$B/size.out"; wc -l < "$B/size.err"
+```
+
+Expected: `build=0`, `0`, `wayland_run=0`, `Using <the GPU name>`, `<N> frames` with N well above 0, and `0`. Write the message, replacing `<task bead>` with the id of this task:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+G=$(git rev-parse --absolute-git-dir)
+python3 - "$G/nga-wsi-sync-msg" '<task bead>' <<'EOF'
+import sys
+
+path, bead = sys.argv[1], sys.argv[2]
+assert bead and '<' not in bead, 'pass the id of this task'
+open(path, 'w').write(f'''feat(imgui): show the window and swapchain size in the example, with a 900x600 resize ({bead})
+
+The owner check of the petafab WSI sync resizes the window by hand and
+with SDL_SetWindowSize(900, 600), and compares the swapchain size with the
+window size. A small ImGui window shows both sizes in pixels and has a
+button that calls SDL_SetWindowSize(window, 900, 600).
+''')
+EOF
+head -n 1 "$G/nga-wsi-sync-msg"
+```
+
+Append the attribution lines that your session carries as a last paragraph, as in step 8. Then commit:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+G=$(git rev-parse --absolute-git-dir)
+git add examples/imgui/imgui_example.cpp
+git status --porcelain
+git commit -q -F "$G/nga-wsi-sync-msg"; echo "commit=$?"
+git log -1 --format=%s
+git diff --stat HEAD~1 HEAD | tail -1
+rm "$G/nga-wsi-sync-msg"
+```
+
+Expected: `M  examples/imgui/imgui_example.cpp`, `commit=0`, the subject, and `1 file changed, 4 insertions(+)`.
+
+- [ ] **Step 10: Build every example and run the tests of the topic**
+
+Run each block in its own Bash call with a 600000 ms timeout. First the examples:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake --build "$B/ex" -- -k 0 > "$B/ex.build" 2>&1; echo "build=$?"
+grep '^FAILED:' "$B/ex.build"; echo "failed_lines=$?"
+grep -c 'warning:' "$B/ex.build"
+ls "$B/ex/examples"/*/example_* | sed 's|.*/||'
+```
+
+Expected: `build=0`, `failed_lines=1` (grep found no `FAILED:` line), `0`, and the four executables `example_cube`, `example_deferred_renderer`, `example_imgui`, `example_triangle`. Then the Debug build and the tests of the topic:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/dbg" "${F[@]}" -DCMAKE_BUILD_TYPE=Debug -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON \
+  -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" > "$B/dbg.build" 2>&1; echo "build=$?"
+grep 'warning:' "$B/dbg.build" | grep -cvE 'tests/(texture_upload_tiles|multithreading)_test\.cpp:'
+timeout -k 5 540 ctest --test-dir "$B/dbg" -R '^test_(imgui|root_layouts)' --no-tests=error --timeout 120 > "$B/dbg.ctest" 2>&1; echo "ctest=$?"
+grep -E 'Test +#|tests passed|Failed' "$B/dbg.ctest"
+ctest --test-dir "$B/dbg" -R '^test_imgui_spirv_embedded$' -V 2>&1 | grep -oE 'skip: .*'
+```
+
+Expected: `cfg=ok`, `build=0`, and `0`: no warning outside the two upstream test files that print 4 `-Wformat` warnings on `petafab` too. Then `ctest=0` and 16 test lines: `test_root_layouts`, the 13 cases `test_imgui_backend_init`, `_lifecycle`, `_shutdown_pending`, `_one_frame`, `_golden`, `_scissor`, `_srgb`, `_scale`, `_empty_callback`, `_sampler`, `_user_texture`, `_dense_update`, `_record_time`, and `test_imgui_spirv_check`, each `Passed`, and `test_imgui_spirv_embedded` `***Skipped`. Then `100% tests passed, 0 tests failed out of 16`, and `skip: the header records slangc 2026.18.3, this host has 2026.22.1`. That skip is the version check of the test itself and happens on `pre-wsi-sync/imgui-backend` on this host too: record it, it is not a finding. Another `***Skipped` line, or a `Failed` line, fails the step. A lone failure of `test_imgui_backend_record_time` is a wall-time measurement: run the `ctest` line once more and record both results.
+
+- [ ] **Step 11: Check the merges with the replayed topics**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+for b in validation-forwarding linux-wsi device-lost pr/16-fixes clang-warnings debug-utils surface-formats calibrated-timestamps feature/nga-col.57-fragment-barycentric; do
+    if git -C "$M" merge-base --is-ancestor petafab "$b"; then
+        git -C "$M" merge-tree --write-tree --name-only imgui-backend "$b" > /dev/null; echo "$b ancestor=0 mt=$?"
+    else
+        echo "$b ancestor=1 not checked"
+    fi
+done
+```
+
+Expected: `ancestor=0 mt=0` for the seven topics that Tasks 2 to 7 replayed. `calibrated-timestamps` and `feature/nga-col.57-fragment-barycentric` print `ancestor=0 mt=0` when Task 8 has replayed them, and `ancestor=1 not checked` when it has not: record either for Task 10. A line with `mt=1`: run `git -C "$M" merge-tree --write-tree --name-only imgui-backend <branch>`, record the conflicting files and the hunks for Task 10, and do not resolve them here (Global Constraints).
+
+- [ ] **Step 12: Give the worktree a fresh compile database**
+
+`petafab` and the fold add source files, so the ignored `build-clangd/` of the worktree names an old file list. Configure it again, as `CLAUDE.md` section "clangd" says, with the backend ON as before. Run with a 600000 ms Bash timeout:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+grep -c '"file": ".*/examples/imgui/imgui_example.cpp"' build-clangd/compile_commands.json
+L=$(mktemp -d /tmp/nga-wsi-sync.XXXX)
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON \
+  -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > "$L/clangd.cfg" 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+grep -c '"file": ".*/examples/imgui/imgui_example.cpp"' build-clangd/compile_commands.json
+clangd --check=examples/imgui/imgui_example.cpp 2>&1 | grep -E '^E\[[^]]*\] \['
+git status --porcelain
+tmp-rm "$L"
+```
+
+Expected: `0` (before), `clangd=0`, `1` (after), nothing from `clangd --check`, and no status line. When the configure fails, run the block again without its last line, read `$L/clangd.cfg`, report, and remove `$L` with `tmp-rm`.
+
+- [ ] **Step 13: Update `2026-10-28-imgui-backend.md` on `plans`**
+
+That plan still names the merge of `linux-wsi` and `imgui-backend`, the callbacks as the APIs of the example, and `linux-wsi` as the source of the forwarding in assumption A3 of its Task 5. The script swaps each such line, and replaces the old example code of its Task 5 step 4 with a pointer to the tag. It edits nothing else. Other sessions use the worktree of `plans`, so the commit names its one path.
+
+```bash
+P=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans
+grep -c 'linux-wsi' "$P/2026-10-28-imgui-backend.md"
+grep -cE 'create_surface|SDL_Vulkan_CreateSurface|SDL_Vulkan_GetInstanceExtensions|instance_extension|wsi_user|drawable_extent' "$P/2026-10-28-imgui-backend.md"
+git -C "$P" status --porcelain -- 2026-10-28-imgui-backend.md
+python3 - "$P/2026-10-28-imgui-backend.md" <<'EOF'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+s = path.read_text()
+
+def swap(old, new):
+    global s
+    assert s.count(old) == 1, old[:80]
+    s = s.replace(old, new)
+
+swap("Task 5 runs on the topic `presentation-imgui`, in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui`, which Task 5 creates by merging `linux-wsi` and `imgui-backend`.",
+     "Task 5 ran on the topic `presentation-imgui`, in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui`. The petafab WSI sync (`2026-12-13-petafab-wsi-sync.md`, Task 9) folded that topic into `imgui-backend`. The tag `pre-wsi-sync/presentation-imgui` keeps its old history.")
+swap("live on the `debug-utils` topic, and `create_surface` lives on `linux-wsi`. Tasks 1 to 4 must not use them.",
+     "live on the `debug-utils` topic. Tasks 1 to 4 must not use them.")
+swap("**Deliverable:** On a new topic `presentation-imgui` (merge of `linux-wsi` and `imgui-backend`), `examples/imgui/`",
+     "**Deliverable:** On the topic `presentation-imgui`, which the petafab WSI sync folded into `imgui-backend`, `examples/imgui/`")
+swap("- The topic is created in the worktree `.worktrees/presentation-imgui` from `linux-wsi` by `git merge --no-ff imgui-backend`. The merge has no conflict, or its resolution is recorded in the merge message.",
+     "- The example lives on `imgui-backend` since the petafab WSI sync (`2026-12-13-petafab-wsi-sync.md`, Task 9). The tag `pre-wsi-sync/presentation-imgui` keeps the topic as this task built it.")
+swap("- The device is created with `create_surface` through `SDL_Vulkan_CreateSurface`, `instance_extensions` from `SDL_Vulkan_GetInstanceExtensions`, `drawable_extent` from `SDL_GetWindowSizeInPixels`, and `swapchain_format` `bgra8_srgb`.",
+     "- The device is created with `DeviceDesc::window` pointing at one `gpu::LinuxWindow`, filled from the SDL3 window properties `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`, `SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER`, `SDL_PROP_WINDOW_X11_DISPLAY_POINTER` and `SDL_PROP_WINDOW_X11_WINDOW_NUMBER`, with `extent` written from `SDL_GetWindowSizeInPixels` before each acquire, and `swapchain_format` `bgra8_srgb`.")
+swap("`DeviceDesc::create_surface`, `instance_extensions`, `instance_extension_count`, `drawable_extent`, `wsi_user` (source: existing on `linux-wsi`).",
+     "`gpu::LinuxWindow` and `DeviceDesc::window` (source: existing on `petafab` since the petafab WSI sync).")
+swap("- A2: `linux-wsi` and `imgui-backend` touch no common line (source: to check at dispatch with the merge itself).",
+     "- A2: The example needs no second topic: `LinuxWindow` and `DeviceDesc::window` are on `petafab` (source: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` on `petafab` `ee7545d`).")
+swap("- A3: The example needs no validation-forwarding hook: `linux-wsi` forwards validation messages to the error callback (source: commit `d98db9d` on `linux-wsi`).",
+     "- A3: The example counts no validation messages. The device prints each one to stderr as `NoGraphicsAPI validation: ...` (source: `debug_callback` in `src/NoGraphicsAPI.cpp` on `petafab` `ee7545d`).")
+swap("The first acceptance criterion is met already: the orchestrator created the worktree from `linux-wsi` and merged `imgui-backend` with no conflict (commit `910f4a4`). The steps start after that merge.",
+     "The steps below ran on the old topic, before the petafab WSI sync. The current example is `examples/imgui/imgui_example.cpp` on `imgui-backend`.")
+start = "Create `examples/imgui/imgui_example.cpp` with this content:\n\n```cpp\n"
+end = "    return initialized && !validation_messages ? 0 : 1;\n}\n```\n"
+assert s.count(start) == 1 and s.count(end) == 1 and s.index(start) < s.index(end)
+s = s[:s.index(start)] + ("The first version of `examples/imgui/imgui_example.cpp` is in the tag `pre-wsi-sync/presentation-imgui`. "
+                          "The petafab WSI sync rewrote its device setup for `gpu::LinuxWindow`, and the current file is on `imgui-backend`.\n") + s[s.index(end) + len(end):]
+swap("The merge `910f4a4` combined the test registrations of `linux-wsi` and `imgui-backend` in `tests/CMakeLists.txt`.",
+     "Before the petafab WSI sync, the topic held the test registrations of both of its parents in `tests/CMakeLists.txt`.")
+swap("and on `presentation-imgui` against `linux-wsi`.",
+     "and on `presentation-imgui` against its first parent.")
+swap("`presentation-imgui` (recreate by merging `linux-wsi` and `imgui-backend`, then replay its own commits)",
+     "`presentation-imgui` (a joint topic, until the petafab WSI sync folded it into `imgui-backend`)")
+path.write_text(s)
+print("edited")
+EOF
+grep -c 'linux-wsi' "$P/2026-10-28-imgui-backend.md"
+grep -cE 'create_surface|SDL_Vulkan_CreateSurface|SDL_Vulkan_GetInstanceExtensions|instance_extension|wsi_user|drawable_extent' "$P/2026-10-28-imgui-backend.md"
+grep -c '^- A3: The example counts no validation messages' "$P/2026-10-28-imgui-backend.md"
+git -C "$P" diff --stat -- 2026-10-28-imgui-backend.md | tail -1
+```
+
+Expected: `11` and `13` (before), no status line, `edited`, then `0` and `0` (after), `1`, and `1 file changed, 13 insertions(+), 170 deletions(-)`. A status line before the edit means that another session changed the file: stop and report. An `AssertionError` names the line that differs from the trial: stop and report, and leave the file as the script left it (the script writes nothing when an assertion fails).
+
+Commit only that path, with the id of this task in place of `<task bead>`, and the attribution lines that your session carries as a last paragraph after one empty line:
+
+```bash
+P=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/plans
+git -C "$P" commit -q -m "docs(plan): name LinuxWindow, not the WSI callbacks, in the imgui-backend plan (<task bead>)" \
+  -m "The petafab WSI sync retired DeviceDesc::create_surface and the other callbacks, and folded presentation-imgui into imgui-backend. Task 5 of this plan now names LinuxWindow and DeviceDesc::window as the APIs of the example, its assumption A3 names the stderr print of petafab instead of the forwarding of the old linux-wsi, and its step 4 points to the tag pre-wsi-sync/presentation-imgui for the first version of the example." \
+  -m "<the attribution lines of your session>" -- 2026-10-28-imgui-backend.md; echo "commit=$?"
+git -C "$P" log -1 --format=%s
+git -C "$P" show --stat --format= HEAD | tail -1
+```
+
+Expected: `commit=0`, the subject, and `1 file changed, 13 insertions(+), 170 deletions(-)`: the commit holds only that file.
+
+- [ ] **Step 14: Clean up and record**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+G=$(git -C "$W" rev-parse --absolute-git-dir)
+tmp-rm "$(cat "$G/nga-wsi-sync-build")"
+rm "$G/nga-wsi-sync-build"
+git -C "$W" status --porcelain
+git -C "$W" rev-list --count petafab..imgui-backend
+git -C "$W" rev-parse imgui-backend
+git -C "$W" rev-parse 'pre-wsi-sync/imgui-backend^{commit}' 'pre-wsi-sync/presentation-imgui^{commit}'
+```
+
+Expected: no status line, `38` (31 replayed, 5 folded, 2 new), the new tip, then `68d6baf0248312118e4d44e05fabf8a38b149710` and `fc315451f36a6c8ed21f6880e165a3c5625de8ab`: the tags still hold the old tips. Append to the bd task notes:
+
+- The tip, and the outputs of steps 3, 4, 5, 7, 10 and 11, and the sha of the `plans` commit of step 13.
+- Each old commit of `pre-wsi-sync/imgui-backend`: 30 replayed unchanged, `c9af529` replayed with a changed context line in `tests/CMakeLists.txt` and no changed patch line. No commit dropped.
+- Each own commit of `pre-wsi-sync/presentation-imgui`: `b0cd1f0`, `013a7fc`, `e1f4751`, `1e2fdd0` and `fc31545` replayed unchanged, then adapted by the commit of step 8: the `LinuxWindow` from the four SDL3 properties replaces the callbacks, the `get_drawable_extent` call of `013a7fc` goes because `acquire` follows `LinuxWindow::extent` on Linux, and the count of `NoGraphicsAPI validation:` messages goes with its exit status. No commit dropped. `example_imgui` does not compile at the five replayed commits, only from step 8 on.
+- The skip of `test_imgui_spirv_embedded` (slangc version), inherited.
+- For Task 10: the topic `presentation-imgui` left the queue; its commits are on `imgui-backend`. The merge-tree results of step 11, with any conflict or "not checked" line. The example builds on Linux only.
+- The owner check of step 15 is open.
+
+- [ ] **Step 15: Ask for the owner check, then stop**
+
+One acceptance criterion needs the owner: a resize by hand and with `SDL_SetWindowSize(900, 600)` on KDE Wayland, and a look at the image. You cannot show a window to the owner. This step runs nothing. End your report with the block below, as written, and stop. Do not close the task: the orchestrator asks the owner, records the answer in the bd task notes, and closes the task only on a yes. A no is a finding of this task.
+
+> **Owner check of the SDL3 ImGui example on KDE Wayland.** Run:
+>
+> ```bash
+> cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend
+> B=$(mktemp -d /tmp/nga-wsi-sync.XXXX)
+> cmake -S . -B "$B" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+>   -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON -DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON -DFETCHCONTENT_SOURCE_DIR_IMGUI=/tmp/imgui-ref/src > /dev/null \
+>   && cmake --build "$B" --target example_imgui > /dev/null && SDL_VIDEO_DRIVER=wayland "$B/examples/imgui/example_imgui"; echo "exit=$?"; tmp-rm "$B"
+> ```
+>
+> 1. Resize the window by hand: drag an edge or a corner, larger and then smaller.
+> 2. In the ImGui window "Window size", click `SDL_SetWindowSize(900, 600)`. If KWin has the window maximized or tiled, restore it first: a compositor may ignore a size request for a maximized window.
+> 3. After each resize, the window "Window size" shows the same pixel size for the window and the swapchain, and the ImGui text keeps its size and sharpness: the image does not stretch.
+> 4. Close the window. The last lines are `<N> frames` and `exit=0`.
+>
+> Does the swapchain follow the window size after each resize, with no stretched image? Answer yes, or no with what you saw.
 
 ---
 
