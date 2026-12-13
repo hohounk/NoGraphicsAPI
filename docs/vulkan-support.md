@@ -42,6 +42,8 @@ when available, with the original EXT variants also accepted. Swapchain maintena
 fence for each presentation. Drivers without maintenance use core presentation with one render-finished
 semaphore per swapchain image and a presentation-queue wait at swapchain replacement and shutdown.
 Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+`DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
+also reaches the error callback as a nonfatal report.
 
 `DeviceCaps::storage_input_output16` and `storage_push_constant16` reflect the advertised Vulkan features
 and are enabled only when supported. Neither is required to create a device. The former permits 16-bit
