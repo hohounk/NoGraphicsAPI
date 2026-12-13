@@ -11,8 +11,8 @@ The upstream coding rules apply to every change here:
 
 `main` is a fast-forward mirror of `upstream/main`, and `petafab` one of
 `upstream/petafab`. Every other branch except `pr/16-device-diagnostics` is a
-patch queue on `petafab`. An upstream sync replays that queue onto the new
-`petafab` and rebuilds `integration` from the result. Between syncs, a topic
+patch queue on `petafab`, or on the topic that its row names. An upstream sync
+replays that queue onto the new `petafab` and rebuilds `integration` from the result. Between syncs, a topic
 gains new commits only.
 
 | Branch | Role | On an upstream sync |
@@ -30,6 +30,7 @@ gains new commits only.
 | `debug-utils` | Object names and command labels through `VK_EXT_debug_utils`, in every build (nga-col.6, nga-col.8) | Replay its commits onto `petafab`. |
 | `surface-formats` | One query of the surface formats, so a short driver list does not fail the swapchain setup (nga-col.5) | Replay its commits onto `petafab`. |
 | `calibrated-timestamps` | `calibrate_timestamps`: paired GPU ticks and CPU nanoseconds through `VK_KHR_calibrated_timestamps` and Metal `sampleTimestamps` (nga-col.7) | Replay its commits onto `petafab`. |
+| `feature/nga-col.57-fragment-barycentric` | Required `VK_KHR_fragment_shader_barycentric`, `fragmentShaderBarycentric` and `geometryShader` (nga-col.57). Cut from `calibrated-timestamps`, because both topics change the size of `enabled_device_extensions`. | Replay its commits onto the replayed `calibrated-timestamps`. |
 | `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only (nga-col.16) | Replay its commits onto `petafab`. |
 | `presentation-imgui` | The SDL3 ImGui example, which needs both `linux-wsi` and `imgui-backend` (nga-col.16) | Recreate by merging those two replayed topics, then replay its own commits. |
 | `plans` | Orphan branch with the specs and plans of the fork topics, in the worktree `.worktrees/plans` (nga-col.23) | Does not move. Not a queue entry. Never merges into a topic or `integration`. |
@@ -148,7 +149,7 @@ it here.
 2. Tag the current `integration` tip as `pins/integration-<sha>` before the
    branch moves. The tag is what keeps already-published pins fetchable.
 3. Replay the queue onto the new `petafab`, in this order: `upstream-test-fixes`, `device-lost`,
-   `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `imgui-backend`, then recreate
+   `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`, `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`, then recreate
    `presentation-device-lost`, `presentation-pr/16` and `presentation-imgui`. Replay code commits. Drop a commit whose tree change
    cancels out, such as a `CLAUDE.md` edit on a topic that does not carry
    that file. Resolve conflicts by the adaptation rule above. Record each
