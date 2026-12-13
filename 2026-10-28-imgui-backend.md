@@ -25,14 +25,14 @@ No `Suite:` is declared. The repository has no runner. Each task builds and runs
 
 **Repository notes (this fork, overrides the skill defaults):**
 - This plan lives in `prompts/`, which `.git/info/exclude` keeps out of git. The spec lives in the bead. Nothing commits either of them. Execution Handoff steps 1 and 2 (main-checkout guard, plan commit, `Spec-base` stamp) do not run. `Spec-base` is the tip of `main`, which the topic is cut from. The calibrated-timestamps topic (nga-col.7) set this precedent.
-- Tasks 1 to 4 run on the topic `imgui-backend`, cut from `main`, in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend`. Task 5 runs on the topic `presentation-imgui`, in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui`, which Task 5 creates by merging `linux-wsi` and `imgui-backend`.
+- Tasks 1 to 4 run on the topic `imgui-backend`, cut from `main`, in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/imgui-backend`. Task 5 ran on the topic `presentation-imgui`, in the worktree `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/presentation-imgui`. The petafab WSI sync (`2026-12-13-petafab-wsi-sync.md`, Task 9) folded that topic into `imgui-backend`. The tag `pre-wsi-sync/presentation-imgui` keeps its old history.
 - The bead `nga-col.16` is the epic. Its children are the tasks below.
 - Execution Handoff step 10 does not merge into `master`. The section "Finish" at the end of this plan replaces it: merges into `integration`, the `CLAUDE.md` rows, the Gate, the report to torus-fqx.24, and the follow-up beads. No push without the owner's yes.
 
 ## Global Constraints
 
 - AGENTS.md rules apply to all C++: no C++ standard library headers (`<initializer_list>` excepted), our own `uint32`/`uint64`/`byte`, no `auto` for locals, designated initializers with named fields where the type allows them (`ImVec2` and `ImVec4` have constructors and cannot take them), no lambdas, no trivial wrappers, no hash maps, no exceptions, asserts for programmer errors, 160-column lines, `Span`/`ByteSpan`/`GpuRange` passed by value.
-- Use no API that `main` lacks. `set_debug_name` and `begin_debug_label` live on the `debug-utils` topic, and `create_surface` lives on `linux-wsi`. Tasks 1 to 4 must not use them.
+- Use no API that `main` lacks. `set_debug_name` and `begin_debug_label` live on the `debug-utils` topic. Tasks 1 to 4 must not use them.
 - ImGui pin: v1.93.0-docking, commit `b916186e66aa3c02b72c6ca17455516512ed8049`. The fork fetches imgui only when `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND` is ON and tests or examples are ON and no target named by `NOGRAPHICSAPI_IMGUI_TARGET` exists.
 - `NOGRAPHICSAPI_IMGUI_TARGET` (cache string, default `imgui`) names the target that the backend links. torus-engine sets it to `torus_imgui`.
 - `ImTextureID` is the slot in the backend texture descriptor heap. Slot 0 stays empty, because `ImTextureID_Invalid` is 0. The heap has `maxTextures + 1` slots.
@@ -1937,13 +1937,13 @@ Expected: `rm=0`. The build logs were inside `$B`.
 **Status:** specified
 **Spec-base:** 910f4a45cf6772146e426ad721cf70ec900f4d34
 
-**Deliverable:** On a new topic `presentation-imgui` (merge of `linux-wsi` and `imgui-backend`), `examples/imgui/` opens an SDL3 window on Linux and shows `ImGui::ShowDemoWindow` with mouse and keyboard input.
+**Deliverable:** On the topic `presentation-imgui`, which the petafab WSI sync folded into `imgui-backend`, `examples/imgui/` opens an SDL3 window on Linux and shows `ImGui::ShowDemoWindow` with mouse and keyboard input.
 
 **Acceptance criteria:**
-- The topic is created in the worktree `.worktrees/presentation-imgui` from `linux-wsi` by `git merge --no-ff imgui-backend`. The merge has no conflict, or its resolution is recorded in the merge message.
+- The example lives on `imgui-backend` since the petafab WSI sync (`2026-12-13-petafab-wsi-sync.md`, Task 9). The tag `pre-wsi-sync/presentation-imgui` keeps the topic as this task built it.
 - `example_imgui` builds when `NOGRAPHICSAPI_BUILD_EXAMPLES` and `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND` are ON, and is skipped otherwise. It does not link `NoGraphicsAPI_example_support`, so the examples build of the Gate shows no new `FAILED:` line.
 - SDL3 comes from `find_package(SDL3 REQUIRED CONFIG)`. imgui's `backends/imgui_impl_sdl3.cpp` compiles into the example.
-- The device is created with `create_surface` through `SDL_Vulkan_CreateSurface`, `instance_extensions` from `SDL_Vulkan_GetInstanceExtensions`, `drawable_extent` from `SDL_GetWindowSizeInPixels`, and `swapchain_format` `bgra8_srgb`.
+- The device is created with `DeviceDesc::window` pointing at one `gpu::LinuxWindow`, filled from the SDL3 window properties `SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER`, `SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER`, `SDL_PROP_WINDOW_X11_DISPLAY_POINTER` and `SDL_PROP_WINDOW_X11_WINDOW_NUMBER`, with `extent` written from `SDL_GetWindowSizeInPixels` before each acquire, and `swapchain_format` `bgra8_srgb`.
 - The frame loop keeps two frames in flight with one command pool and one bump range for each, waits on the timeline before a slot is reused, calls `ImGui_ImplNoGraphicsAPI_UpdateTextures` before `begin_render_pass` and `ImGui_ImplNoGraphicsAPI_RenderDrawData` inside it, and presents with `submit_and_present`. A zero drawable extent skips the frame without building it.
 - Shutdown order: `wait_idle`, `ImGui_ImplNoGraphicsAPI_Shutdown`, `ImGui_ImplSDL3_Shutdown`, `ImGui::DestroyContext`, then the resources and `destroy_device`.
 - A run on this host shows the demo window and reports 0 validation messages for 10 seconds of mouse use. A person checks the window (the owner, or a screenshot through `SendUserFile`).
@@ -1954,15 +1954,15 @@ Expected: `rm=0`. The build logs were inside `$B`.
 - Create: `examples/imgui/imgui_example.cpp`
 
 **Interfaces:**
-- Consumes: `ImGui_ImplNoGraphicsAPI_Init`, `NewFrame`, `UpdateTextures`, `RenderDrawData`, `Shutdown` (source: Tasks 1 to 3 Produces). `DeviceDesc::create_surface`, `instance_extensions`, `instance_extension_count`, `drawable_extent`, `wsi_user` (source: existing on `linux-wsi`). The imgui target defined by `cmake/NoGraphicsAPI_imgui.cmake`, which exposes `imgui_SOURCE_DIR` (source: Task 1 Produces).
+- Consumes: `ImGui_ImplNoGraphicsAPI_Init`, `NewFrame`, `UpdateTextures`, `RenderDrawData`, `Shutdown` (source: Tasks 1 to 3 Produces). `gpu::LinuxWindow` and `DeviceDesc::window` (source: existing on `petafab` since the petafab WSI sync). The imgui target defined by `cmake/NoGraphicsAPI_imgui.cmake`, which exposes `imgui_SOURCE_DIR` (source: Task 1 Produces).
 - Produces: the target `example_imgui`. No API.
 
 **Assumptions:**
 - A1: SDL3 3.4.16 is installed with a CMake config package (source: `pkg-config --modversion sdl3` on 2026-10-28; the config package is to check at dispatch).
-- A2: `linux-wsi` and `imgui-backend` touch no common line (source: to check at dispatch with the merge itself).
-- A3: The example needs no validation-forwarding hook: `linux-wsi` forwards validation messages to the error callback (source: commit `d98db9d` on `linux-wsi`).
+- A2: The example needs no second topic: `LinuxWindow` and `DeviceDesc::window` are on `petafab` (source: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` on `petafab` `ee7545d`).
+- A3: The example counts no validation messages. The device prints each one to stderr as `NoGraphicsAPI validation: ...` (source: `debug_callback` in `src/NoGraphicsAPI.cpp` on `petafab` `ee7545d`).
 
-The first acceptance criterion is met already: the orchestrator created the worktree from `linux-wsi` and merged `imgui-backend` with no conflict (commit `910f4a4`). The steps start after that merge.
+The steps below ran on the old topic, before the petafab WSI sync. The current example is `examples/imgui/imgui_example.cpp` on `imgui-backend`.
 
 - [ ] **Step 1: Make the scratch build directory and see the target missing**
 
@@ -2026,164 +2026,7 @@ target_link_libraries(example_imgui PRIVATE NoGraphicsAPI::ImGuiBackend SDL3::SD
 
 - [ ] **Step 4: Write the example**
 
-Create `examples/imgui/imgui_example.cpp` with this content:
-
-```cpp
-#include <NoGraphicsAPIUtility/imgui_impl_nographicsapi.h>
-#include <imgui_impl_sdl3.h>
-
-#include <SDL3/SDL.h>
-#include <SDL3/SDL_vulkan.h>
-
-#include <stdio.h>
-#include <string.h>
-
-namespace
-{
-
-constexpr gpu::Format swapchain_format = gpu::Format::bgra8_srgb;
-constexpr uint32 frames_in_flight = 2;
-constexpr uint64 bump_bytes = 16ull << 20; // The vertices, indices and roots of one frame, and a new font atlas.
-
-uint32 validation_messages = 0;
-
-// The device prints each validation message to stderr itself. Count those, and print the other diagnostics.
-void report_error(const char* message, bool) noexcept
-{
-    if (strncmp(message, "NoGraphicsAPI validation:", 25) == 0) ++validation_messages;
-    else fprintf(stderr, "%s\n", message);
-}
-
-VkSurfaceKHR_T* create_window_surface(VkInstance_T* instance, void* user) noexcept
-{
-    VkSurfaceKHR_T* surface = nullptr;
-    if (!SDL_Vulkan_CreateSurface(static_cast<SDL_Window*>(user), instance, nullptr, &surface))
-        fprintf(stderr, "SDL_Vulkan_CreateSurface failed: %s\n", SDL_GetError());
-    return surface;
-}
-
-gpu::uint32x2 window_drawable_extent(void* user) noexcept
-{
-    int width = 0;
-    int height = 0;
-    SDL_GetWindowSizeInPixels(static_cast<SDL_Window*>(user), &width, &height);
-    return {.x = uint32(width), .y = uint32(height)};
-}
-
-} // namespace
-
-int main()
-{
-    if (!SDL_Init(SDL_INIT_VIDEO))
-    {
-        fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-        return 1;
-    }
-    SDL_Window* window = SDL_CreateWindow("NoGraphicsAPI ImGui", 1280, 800, SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE);
-    Uint32 extension_count = 0;
-    const char* const* extensions = window ? SDL_Vulkan_GetInstanceExtensions(&extension_count) : nullptr;
-    if (!extensions)
-    {
-        fprintf(stderr, "SDL window creation failed: %s\n", SDL_GetError());
-        if (window) SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
-    }
-
-    gpu::set_error_callback(report_error);
-    gpu::Device* device = gpu::create_device({
-        .swapchain_format = swapchain_format,
-        .instance_extensions = extensions,
-        .instance_extension_count = extension_count,
-        .create_surface = create_window_surface,
-        .drawable_extent = window_drawable_extent,
-        .wsi_user = window,
-    }).device;
-    if (!device)
-    {
-        SDL_DestroyWindow(window);
-        SDL_Quit();
-        return 1;
-    }
-    printf("Using %s\n", gpu::get_device_caps(device).device_name);
-
-    gpu::TimelineSemaphore* timeline = gpu::create_timeline_semaphore(device);
-    gpu::CommandPool* pools[frames_in_flight] = {gpu::create_command_pool(device), gpu::create_command_pool(device)};
-    const gpu::GpuHeap staging[frames_in_flight] = {gpu::create_gpu_heap(device, bump_bytes), gpu::create_gpu_heap(device, bump_bytes)};
-    gpu::BumpAllocator bumps[frames_in_flight] = {gpu::BumpAllocator(staging[0].range), gpu::BumpAllocator(staging[1].range)};
-
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr;
-    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    ImGui_ImplSDL3_InitForVulkan(window);
-    const ImGui_ImplNoGraphicsAPI_InitInfo init_info{.device = device, .colorFormat = swapchain_format, .framesInFlight = frames_in_flight};
-    const bool initialized = ImGui_ImplNoGraphicsAPI_Init(&init_info);
-
-    // frame counts the submitted frames. Frame value v uses pools[(v - 1) % frames_in_flight] and bumps[(v - 1) % frames_in_flight].
-    uint64 frame = 0;
-    bool running = initialized;
-    while (running)
-    {
-        SDL_Event event;
-        while (SDL_PollEvent(&event))
-        {
-            ImGui_ImplSDL3_ProcessEvent(&event);
-            if (event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) running = false;
-        }
-        if (!running) break;
-        // ImGui counts each built frame toward UnusedFrames, so build only a frame that is submitted.
-        const gpu::uint32x2 extent = window_drawable_extent(window);
-        if (!extent.x || !extent.y || (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED))
-        {
-            SDL_Delay(10);
-            continue;
-        }
-
-        const uint32 slot = uint32(frame % frames_in_flight);
-        if (frame >= frames_in_flight) gpu::wait_timeline({.semaphore = timeline, .value = frame + 1 - frames_in_flight});
-        gpu::reset_command_pool(pools[slot]);
-        bumps[slot].reset();
-        gpu::CommandBuffer* commands = gpu::begin_commands(pools[slot]);
-        const gpu::SwapchainFrame swapchain = gpu::acquire(commands);
-        if (!swapchain.render_view) continue;
-
-        ImGui_ImplNoGraphicsAPI_NewFrame();
-        ImGui_ImplSDL3_NewFrame();
-        ImGui::NewFrame();
-        ImGui::ShowDemoWindow();
-        ImGui::Render();
-        ImDrawData* draw_data = ImGui::GetDrawData();
-
-        ImGui_ImplNoGraphicsAPI_UpdateTextures(draw_data, commands, bumps[slot]);
-        gpu::begin_render_pass(commands, {
-            .colors = {{.render_view = swapchain.render_view, .load = gpu::LoadOp::clear, .clear = {.x = 0.05f, .y = 0.05f, .z = 0.05f}}},
-        });
-        ImGui_ImplNoGraphicsAPI_RenderDrawData(draw_data, commands, bumps[slot]);
-        gpu::end_render_pass(commands);
-        gpu::end_commands(commands);
-        ++frame;
-        gpu::submit_and_present(device, {.commands = {&commands, 1}, .completion = {.semaphore = timeline, .value = frame}});
-    }
-
-    gpu::wait_idle(device);
-    if (initialized) ImGui_ImplNoGraphicsAPI_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
-    ImGui::DestroyContext();
-    gpu::destroy_gpu_heap(staging[1]);
-    gpu::destroy_gpu_heap(staging[0]);
-    gpu::destroy_command_pool(pools[1]);
-    gpu::destroy_command_pool(pools[0]);
-    gpu::destroy_timeline_semaphore(timeline);
-    gpu::destroy_device(device);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
-
-    printf("%u frames, %u validation messages\n", uint32(frame), validation_messages);
-    return initialized && !validation_messages ? 0 : 1;
-}
-```
+The first version of `examples/imgui/imgui_example.cpp` is in the tag `pre-wsi-sync/presentation-imgui`. The petafab WSI sync rewrote its device setup for `gpu::LinuxWindow`, and the current file is on `imgui-backend`.
 
 Notes for the reader, not for the file:
 - The frame acquires before it builds the ImGui frame. An empty acquire, or a zero or minimized window, skips the frame with no `ImGui::NewFrame`, so every built frame is submitted (`docs/imgui.md`, "Frames in flight"). The unsubmitted buffer of an empty acquire is discarded by the next `reset_command_pool`, as in `examples/triangle/triangle.cpp`.
@@ -2266,7 +2109,7 @@ The first mutant gives the backend PSO a format that differs from the swapchain.
 
 - [ ] **Step 9: Run the tests of both merged topics**
 
-The merge `910f4a4` combined the test registrations of `linux-wsi` and `imgui-backend` in `tests/CMakeLists.txt`. Give the Bash call a 600000 ms timeout.
+Before the petafab WSI sync, the topic held the test registrations of both of its parents in `tests/CMakeLists.txt`. Give the Bash call a 600000 ms timeout.
 
 ```bash
 B=$(cat /tmp/nga-imgui-task5.path)
@@ -2332,9 +2175,9 @@ The owner moves the mouse over the demo window, opens sections, drags a slider, 
 
 This section replaces Execution Handoff step 10 for this fork.
 
-1. Run `/simplify` and the epic review (steps 8 to 9) on `imgui-backend` against `main`, and on `presentation-imgui` against `linux-wsi`.
+1. Run `/simplify` and the epic review (steps 8 to 9) on `imgui-backend` against `main`, and on `presentation-imgui` against its first parent.
 2. In the main checkout on `integration`: `git merge --no-ff imgui-backend`, then `git merge --no-ff presentation-imgui`. A conflict is resolved on the topic, and the merge is repeated.
-3. Commit a `CLAUDE.md` change on `integration`: the rows `imgui-backend` (replay onto `main`) and `presentation-imgui` (recreate by merging `linux-wsi` and `imgui-backend`, then replay its own commits); both names in the replay order of "Upstream sync", `imgui-backend` after `calibrated-timestamps` and `presentation-imgui` after `presentation-pr/16`; `-DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON` in the suite and the examples configure of the Gate; and a line that names `FETCHCONTENT_SOURCE_DIR_IMGUI` for an offline Gate.
+3. Commit a `CLAUDE.md` change on `integration`: the rows `imgui-backend` (replay onto `main`) and `presentation-imgui` (a joint topic, until the petafab WSI sync folded it into `imgui-backend`); both names in the replay order of "Upstream sync", `imgui-backend` after `calibrated-timestamps` and `presentation-imgui` after `presentation-pr/16`; `-DNOGRAPHICSAPI_BUILD_IMGUI_BACKEND=ON` in the suite and the examples configure of the Gate; and a line that names `FETCHCONTENT_SOURCE_DIR_IMGUI` for an offline Gate.
 4. Run the Gate from `CLAUDE.md`. Then run the branch check, which must print nothing.
 5. `bd note torus-fqx.24` in `/home/hoho/katsepolygon/torus-engine`: the new `integration` SHA, and the API differences from section 4 of the torus spec (the `UpdateTextures` split, `framesInFlight`, `NOGRAPHICSAPI_IMGUI_TARGET` for `torus_imgui`, the bump budget of a new atlas, the heap bindings that `RenderDrawData` leaves bound). State the frame contract as a requirement on the torus plan: build the overlay (`ImGui::NewFrame` to `RenderDrawData`) only inside a `FrameRing` frame that is submitted. A frame that is built but not submitted, for example while the window is minimized or the drawable extent is zero, counts toward `UnusedFrames` without a GPU frame, so a texture that an in-flight frame still reads can be destroyed.
 6. File in this fork's bd, under `nga-col`: `RendererHasViewports` (multi-viewport); an embedded metallib for Apple; a registration API for GPU-made user textures; `DrawCallback_SetSamplerLinear` and `DrawCallback_SetSamplerNearest`.
