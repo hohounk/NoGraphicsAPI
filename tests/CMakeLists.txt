@@ -512,6 +512,15 @@ if(NOT APPLE)
         set_tests_properties(test_startup_failures_device_lost_${operation} PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
             FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
     endforeach()
+    if(TARGET NoGraphicsAPI_linux_window)
+        # The present fence waits run only with a presenting window.
+        add_executable(test_device_lost_present device_lost_present_linux_test.cpp)
+        NoGraphicsAPI_disable_exceptions(test_device_lost_present)
+        target_link_libraries(test_device_lost_present PRIVATE NoGraphicsAPI_linux_window Vulkan::Vulkan)
+        add_test(NAME test_device_lost_present COMMAND test_device_lost_present)
+        set_tests_properties(test_device_lost_present PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+            FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+    endif()
 endif()
 
 # Shared shader outputs need one build owner before their independent test executables run custom commands.
