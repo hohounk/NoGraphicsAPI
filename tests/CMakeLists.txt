@@ -79,7 +79,7 @@ target_link_libraries(test_device_info_format PRIVATE NoGraphicsAPI::NoGraphicsA
 add_test(NAME test_device_info_format COMMAND test_device_info_format ${CMAKE_CURRENT_BINARY_DIR}/device_info_format.txt)
 
 if(TARGET NoGraphicsAPI_linux_window)
-    # The driver reports only VK_EXT_swapchain_maintenance_1: the test hides the KHR name.
+    # Presents with the KHR swapchain_maintenance1 name, and with only the EXT name: that case hides the KHR name.
     add_executable(test_swapchain_maintenance_ext swapchain_maintenance_ext_linux_test.cpp)
     NoGraphicsAPI_disable_exceptions(test_swapchain_maintenance_ext)
     target_link_libraries(test_swapchain_maintenance_ext PRIVATE NoGraphicsAPI_linux_window Vulkan::Vulkan)
