@@ -736,6 +736,60 @@ void pipeline_failures(gpu::Device* device) noexcept
     unchanged(before);
 }
 
+void validation_disabled() noexcept
+{
+    const NativeResources before = live;
+    arm(nullptr);
+    const gpu::DeviceInit init = gpu::create_device({.validation = false});
+    check(init.device != nullptr, "device creation without validation succeeds");
+    if (!init.device) return;
+    check(!instance_layers && !init.device->debug_messenger, "validation = false enables no layer and no messenger");
+    gpu::destroy_device(init.device);
+    unchanged(before);
+}
+
+int validation_forwarding_case() noexcept
+{
+#if defined(NDEBUG)
+    printf("SKIP: builds with NDEBUG have no validation.\n");
+    return 77;
+#else
+    gpu::set_error_callback(receive_error);
+    const gpu::DeviceInit init = gpu::create_device();
+    if (init.error == gpu::Error::unsupported)
+    {
+        printf("SKIP: required Vulkan device features are unavailable.\n");
+        return 77;
+    }
+    if (!init.device) return 1;
+    gpu::Device* device = init.device;
+    if (!device->debug_messenger)
+    {
+        printf("SKIP: VK_EXT_debug_utils is unavailable.\n");
+        gpu::destroy_device(device);
+        return 77;
+    }
+    const PFN_vkSubmitDebugUtilsMessageEXT submit_message =
+        gpu::load_instance_proc<PFN_vkSubmitDebugUtilsMessageEXT>(device->instance, "vkSubmitDebugUtilsMessageEXT");
+    check(submit_message != nullptr, "vkSubmitDebugUtilsMessageEXT is available with VK_EXT_debug_utils");
+    if (submit_message)
+    {
+        const VkDebugUtilsMessengerCallbackDataEXT info{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "info probe"};
+        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+        arm(nullptr);
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &info);
+        check(reports == 0, "messages below warning severity are not forwarded");
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+        check(reports == 1 && !reported_fatal && !strcmp(diagnostic, "NoGraphicsAPI validation: warning probe"),
+            "a validation warning reaches the error callback as nonfatal");
+    }
+    gpu::destroy_device(device);
+    gpu::set_error_callback(nullptr);
+    printf("Validation forwarding: %u failures\n", failures);
+    return failures ? 1 : 0;
+#endif
+}
+
 void optional_capabilities(gpu::Device* device) noexcept
 {
     VkExtensionProperties extensions[gpu::max_device_extensions]{};
@@ -801,60 +855,6 @@ void optional_capabilities(gpu::Device* device) noexcept
     hide_optional_features = false;
 }
 
-void validation_disabled() noexcept
-{
-    const NativeResources before = live;
-    arm(nullptr);
-    const gpu::DeviceInit init = gpu::create_device({.validation = false});
-    check(init.device != nullptr, "device creation without validation succeeds");
-    if (!init.device) return;
-    check(!instance_layers && !init.device->debug_messenger, "validation = false enables no layer and no messenger");
-    gpu::destroy_device(init.device);
-    unchanged(before);
-}
-
-int validation_forwarding_case() noexcept
-{
-#if defined(NDEBUG)
-    printf("SKIP: builds with NDEBUG have no validation.\n");
-    return 77;
-#else
-    gpu::set_error_callback(receive_error);
-    const gpu::DeviceInit init = gpu::create_device();
-    if (init.error == gpu::Error::unsupported)
-    {
-        printf("SKIP: required Vulkan device features are unavailable.\n");
-        return 77;
-    }
-    if (!init.device) return 1;
-    gpu::Device* device = init.device;
-    if (!device->debug_messenger)
-    {
-        printf("SKIP: VK_EXT_debug_utils is unavailable.\n");
-        gpu::destroy_device(device);
-        return 77;
-    }
-    const PFN_vkSubmitDebugUtilsMessageEXT submit_message =
-        gpu::load_instance_proc<PFN_vkSubmitDebugUtilsMessageEXT>(device->instance, "vkSubmitDebugUtilsMessageEXT");
-    check(submit_message != nullptr, "vkSubmitDebugUtilsMessageEXT is available with VK_EXT_debug_utils");
-    if (submit_message)
-    {
-        const VkDebugUtilsMessengerCallbackDataEXT info{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "info probe"};
-        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
-        arm(nullptr);
-        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &info);
-        check(reports == 0, "messages below warning severity are not forwarded");
-        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
-        check(reports == 1 && !reported_fatal && !strcmp(diagnostic, "NoGraphicsAPI validation: warning probe"),
-            "a validation warning reaches the error callback as nonfatal");
-    }
-    gpu::destroy_device(device);
-    gpu::set_error_callback(nullptr);
-    printf("Validation forwarding: %u failures\n", failures);
-    return failures ? 1 : 0;
-#endif
-}
-
 #if defined(_WIN32)
 DWORD WINAPI callback_thread(void*) noexcept
 {
@@ -867,8 +867,8 @@ DWORD WINAPI callback_thread(void*) noexcept
 
 int main(int argc, char** argv)
 {
-    if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
     gpu::set_error_callback(receive_error);
+    if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
     arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
     gpu::DeviceInit init = gpu::create_device();
     check(!init.device && init.error == gpu::Error::out_of_memory, "instance allocation failure returns an error instead of terminating");
