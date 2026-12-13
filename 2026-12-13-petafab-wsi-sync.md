@@ -1467,8 +1467,8 @@ Expected: no status line and the tip sha. Append to the bd task notes:
 
 ### Task 5: Replay `pr/16-fixes` and fold `presentation-pr/16` into it
 
-**Status:** tapered — specify at dispatch
-**Spec-base:** —
+**Status:** specified
+**Spec-base:** ee7545df613e9337c67088e2d2c7f3dd6c4f198e
 
 **Deliverable:** The branch `pr/16-fixes` holds its commits on top of `petafab`, plus the case of `presentation-pr/16` (a driver that exposes only the EXT `swapchain_maintenance1`) in a window test executable of the topic.
 
@@ -1478,10 +1478,15 @@ Expected: no status line and the tip sha. Append to the bd task notes:
 - Every test that `pre-wsi-sync/pr-16-fixes` and `pre-wsi-sync/presentation-pr-16` ran passes on this machine in a Debug build, the window test under Wayland. The window test also passes in a Release build.
 - `git diff petafab pr/16-fixes -- include/` holds no retired callback name.
 
-**Files (expected):**
-- Modify: the files of the `pr/16-fixes` commits (through the rebase)
+**Files:**
+- Modify: `include/NoGraphicsAPI/NoGraphicsAPI.hpp` (replay of `04ca85d`, conflict resolved in step 3)
+- Modify: `src/NoGraphicsAPI.cpp` (replay of `04ca85d`, conflict resolved in step 3, and of `32e4633` with no conflict)
+- Modify: `tests/api_test.cpp` (replay of `bc87646`, and of `674857d` with the conflict resolved in step 4)
+- Modify: `examples/CMakeLists.txt`, `examples/cube/cube.cpp`, `examples/deferred_renderer/deferred_renderer.cpp`, `examples/triangle/triangle.cpp` (replay of `04ca85d` with no conflict)
+- Create: `examples/device_info/CMakeLists.txt`, `examples/device_info/device_info.cpp` (replay of `04ca85d`, `7204251`, `674857d` and `30a7a19` with no conflict)
+- Create: `tests/device_info_format_test.cpp`, `tests/device_info_test.cpp` (replay of `674857d` with no conflict)
+- Modify: `tests/CMakeLists.txt` (replay of `674857d` with no conflict, then the registration of step 10, right after the device info tests)
 - Create: `tests/swapchain_maintenance_ext_linux_test.cpp`
-- Modify: `tests/CMakeLists.txt`
 
 **Interfaces:**
 - Consumes: `LinuxWindow`, `open_example_window` and the target `NoGraphicsAPI_linux_window` (source: existing on `petafab`). The commits of `pre-wsi-sync/presentation-pr-16` that are not in `pre-wsi-sync/pr-16-fixes` or `pre-wsi-sync/linux-wsi` (source: Task 1 Produces).
@@ -1489,8 +1494,694 @@ Expected: no status line and the tip sha. Append to the bd task notes:
 
 **Assumptions:**
 - A1: `f45c288` changed swapchain code that `pr/16-fixes` touches, so the rebase conflicts there (source: spec, "The other topics").
+  - absorbed: the rebase conflicts, but not in swapchain code. `ee7545d` adds `storage_root16` after `storage_push_constant16` in `DeviceCaps`, in the caps that `create_device` fills, and in the default-caps `static_assert` of `tests/api_test.cpp`. So `04ca85d` stops in `include/NoGraphicsAPI/NoGraphicsAPI.hpp` and `src/NoGraphicsAPI.cpp`, and `674857d` stops in `tests/api_test.cpp`. `32e4633`, the swapchain caps line, replays with no conflict. Steps 3 and 4 give each resolution.
 - A2: the worktree `.worktrees/pr16-fixes` is clean and on `pr/16-fixes` (source: `git worktree list`, 2026-12-13).
 - A3: the EXT-only case filters the device extension list through the wrapper of upstream's test hooks, as `12ce343` says (source: `git show 12ce343`, to read at dispatch).
+  - absorbed: upstream's wrapper `test_vkEnumerateDeviceExtensionProperties` lives in `tests/startup_failures_test.cpp`, the source of another executable. The window test is its own executable: it includes `src/NoGraphicsAPI.cpp`, as `test_startup_failures` and Task 4's `test_device_lost_present` do, and carries one wrapper with the KHR filter in the form of `12ce343` (count the hidden name, then `continue`). `12ce343` merged two wrappers of one executable. No executable here has two, so its reason does not arise, and `tests/startup_failures_test.cpp` stays as `petafab` has it.
+
+**What the trial showed** (detached scratch worktree, rerere off, 2026-12-13, against `petafab` `ee7545d`):
+- `git rebase petafab` of `pre-wsi-sync/pr-16-fixes` stops twice, at `04ca85d` and at `674857d`. Each stop has one conflict block per file. With the resolutions of steps 3 and 4 the rest replays, and the result builds with no warning in the files of the topic.
+- The range-diff shows `!` for `04ca85d`, `674857d` and `32e4633`, and `=` for the other three. `32e4633` differs only in a context line: `storage_root16` now stands where `.indirect_mesh_draw = true,` stood.
+- On the old tag `pre-wsi-sync/presentation-pr-16`, `test_startup_failures_present_ext_swapchain_maintenance1` passed in a Debug build, on the Wayland and the X11 surface. No GPU of this machine presents to a headless surface.
+- The window test of step 9 passed 3 of 3 Debug runs on both surfaces, passed in a Release build, and passed with a per-case skip without Wayland. Each mutant of step 14 was `KILLED`. The full Debug suite passed, 62 of 62. The examples built with no `FAILED:` line.
+- `git merge-tree` of the trial result is clean against `linux-wsi`, `validation-forwarding`, `device-lost` (its two replayed commits), `clang-warnings` and `debug-utils`. The registration of step 10 sits right after the device info tests that the topic adds after `test_api`, so it meets neither the end of the top `if(TARGET NoGraphicsAPI_linux_window)` block, where `linux-wsi` adds `test_zero_extent`, nor the `if(NOT APPLE)` block, where `device-lost` adds `test_device_lost_present`.
+
+The CTest test of this task is `test_swapchain_maintenance_ext`, built from `tests/swapchain_maintenance_ext_linux_test.cpp`. It shares no prefix with another test, so a gate regex `^test_(presentation|zero_extent|device_lost_present|swapchain_maintenance_ext)$` selects it by name. Task 10 names it in the gate.
+
+The rebase runs with `-c rerere.enabled=false`. Both stops are conflicts with the new base, not joints between topics, and the `rr-cache` holds resolutions against the old base. With rerere off, nothing is replayed from it and nothing is recorded into it, so steps 3 and 4 see the conflict blocks that they check.
+
+A commit made during a stopped rebase takes the committer as author. `04ca85d` is Tarmo's commit, so steps 3 and 4 pass `--author` and `--date` of the original commit.
+
+The new test is a characterization test: `32e4633` already reports `swapchain_maintenance1` on an EXT-only driver, so no code change turns it green. Its RED value is the missing test (step 7), and the mutants of step 14 prove that each check can fail. The first mutant puts back the caps line that `32e4633` replaced.
+
+Each step sets its own variables, because the shell of one Bash call does not reach the next one. Step 7 writes the path of the scratch build directory to a file in the git dir of the worktree, and later steps read it back.
+
+- [ ] **Step 1: Check the worktree and record the old state**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+W=$M/.worktrees/pr16-fixes
+git -C "$W" status --porcelain
+git -C "$W" rev-parse --abbrev-ref HEAD
+git -C "$M" rev-parse 'pre-wsi-sync/pr-16-fixes^{commit}' pr/16-fixes 'pre-wsi-sync/presentation-pr-16^{commit}' pr/16-device-diagnostics
+git -C "$M" merge-base --is-ancestor petafab pr/16-fixes; echo "anc=$?"
+git -C "$M" merge-base --is-ancestor pr/16-device-diagnostics pr/16-fixes; echo "frozen=$?"
+git -C "$M" rev-list --count petafab..pr/16-fixes
+git -C "$M" rev-parse --short petafab
+git -C "$M" diff petafab pr/16-fixes -- include/ | wc -l
+test -n "$WAYLAND_DISPLAY" && echo "wayland=$WAYLAND_DISPLAY"
+test -n "$DISPLAY" && echo "x11=$DISPLAY"
+```
+
+Expected: no status line, then `pr/16-fixes`. Then four shas: `30a7a196764ce8dcd0c90bd781a759b50a068c8a` twice, `12ce343a82263f18f7264ce0b2ebb206052c2796` and `a48f70ec7090baaa503e58b2c5b5837f458125aa`. Then `anc=1`, `frozen=1`, `6`, `ee7545d`, `90` (the header diff of the old base against `petafab`), `wayland=<name>` and `x11=<display>`. When a status line prints, the first two shas differ, or `petafab` is not `ee7545d`, stop and report: the trial of this task ran against that state. Without `wayland=`, stop: the Global Constraints require a session with `WAYLAND_DISPLAY`. Without `x11=`, the X11 case of step 11 skips: stop and report.
+
+- [ ] **Step 2: Start the rebase**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+git -c rerere.enabled=false rebase petafab 2>&1 | tail -1; echo "rebase=${PIPESTATUS[0]}"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+grep -cE '^(<<<<<<<|>>>>>>>) ' include/NoGraphicsAPI/NoGraphicsAPI.hpp src/NoGraphicsAPI.cpp
+```
+
+Expected: `Could not apply 04ca85d... # feat: add device information diagnostics`, `rebase=1`, `04ca85d`, then the two files `include/NoGraphicsAPI/NoGraphicsAPI.hpp` and `src/NoGraphicsAPI.cpp`, then `include/NoGraphicsAPI/NoGraphicsAPI.hpp:2` and `src/NoGraphicsAPI.cpp:2`: one conflict block in each. A stop at another commit, another file, or another count means the tree changed since the trial: stop and report, and leave the rebase as it is.
+
+- [ ] **Step 3: Resolve `04ca85d` and continue**
+
+`petafab` adds `storage_root16` after `storage_push_constant16`, in `DeviceCaps` and in the caps that `create_device` fills. `04ca85d` adds `unified_image_layouts` and `swapchain_maintenance1` at the same place. Keep `petafab`'s line and put the two lines of the commit after it. The script checks both sides of each block before it writes.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+python3 - <<'EOF'
+import re
+
+
+def resolve(path, ours, theirs, result):
+    text = open(path).read()
+    blocks = list(re.finditer(r'<<<<<<< [^\n]*\n(.*?)(?:\|\|\|\|\|\|\| [^\n]*\n.*?)?=======\n(.*?)>>>>>>> [^\n]*\n', text, re.S))
+    assert len(blocks) == 1, f'{path}: {len(blocks)} conflict blocks, expected 1'
+    block = blocks[0]
+    assert block.group(1) == ours, f'{path}: unexpected petafab side:\n{block.group(1)}'
+    assert block.group(2) == theirs, f'{path}: unexpected commit side:\n{block.group(2)}'
+    open(path, 'w').write(text[:block.start()] + result + text[block.end():])
+    print(f'resolved {path}')
+
+
+root16 = '    bool storage_root16 = false; // GPU roots can contain 16-bit floating-point and integer members.\n'
+fields = '    bool unified_image_layouts = false;\n    bool swapchain_maintenance1 = false;\n'
+resolve('include/NoGraphicsAPI/NoGraphicsAPI.hpp', root16, fields, root16 + fields)
+root16 = '        .storage_root16 = !selected.descriptor_heap || selected.uniform_buffer16,\n'
+fields = '        .unified_image_layouts = selected.unified_image_layouts,\n        .swapchain_maintenance1 = selected.khr_swapchain_maintenance1,\n'
+resolve('src/NoGraphicsAPI.cpp', root16, fields, root16 + fields)
+EOF
+grep -cE '^(<<<<<<<|>>>>>>>) ' include/NoGraphicsAPI/NoGraphicsAPI.hpp src/NoGraphicsAPI.cpp
+```
+
+Expected: `resolved include/NoGraphicsAPI/NoGraphicsAPI.hpp`, `resolved src/NoGraphicsAPI.cpp`, then `include/NoGraphicsAPI/NoGraphicsAPI.hpp:0` and `src/NoGraphicsAPI.cpp:0` (step 2: `2` each). An `AssertionError` names the side that differs from the trial: stop and report it. The caps line keeps `selected.khr_swapchain_maintenance1` here on purpose: `32e4633` replaces it two commits later, and the trial replayed that commit with no conflict.
+
+Write the message: the original message plus one paragraph (Global Constraints). Replace `<task bead>` with the id of this task.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+G=$(git rev-parse --absolute-git-dir)
+git log -1 --format=%B 04ca85d > "$G/nga-wsi-sync-msg"
+cat >> "$G/nga-wsi-sync-msg" <<'EOF'
+Replayed onto petafab ee7545d (<task bead>). Resolved
+include/NoGraphicsAPI/NoGraphicsAPI.hpp and src/NoGraphicsAPI.cpp:
+petafab adds storage_root16 after storage_push_constant16, in DeviceCaps
+and in the caps that create_device fills. The resolution keeps petafab's
+line and puts unified_image_layouts and swapchain_maintenance1 after it.
+EOF
+```
+
+Then append the attribution lines that your session carries to `$G/nga-wsi-sync-msg` as its last paragraph, with one empty line before them (Global Constraints). Then commit and continue:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+G=$(git rev-parse --absolute-git-dir)
+git add include/NoGraphicsAPI/NoGraphicsAPI.hpp src/NoGraphicsAPI.cpp
+git -c rerere.enabled=false commit -q -F "$G/nga-wsi-sync-msg" --author="$(git log -1 --format='%an <%ae>' 04ca85d)" --date="$(git log -1 --format=%aI 04ca85d)"; echo "commit=$?"
+git log -1 --format='%an|%aI|%s'
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git rev-parse --short REBASE_HEAD
+git diff --name-only --diff-filter=U
+grep -cE '^(<<<<<<<|>>>>>>>) ' tests/api_test.cpp
+```
+
+Expected: `commit=0`, `Tarmo|2026-09-10T02:30:52+03:00|feat: add device information diagnostics`, then `Could not apply 674857d... # fix(examples): device_info unit boundaries and API major version`, `continue=1`, `674857d`, `tests/api_test.cpp` and `2`. `7204251` and `bc87646` replayed between the two stops with no conflict. Another stop means the tree changed since the trial: stop and report.
+
+- [ ] **Step 4: Resolve `674857d` and finish the rebase**
+
+`petafab` adds `!default_caps.storage_root16` to the default-caps `static_assert`. `674857d` adds the checks of `texture_compression_etc2`, `unified_image_layouts` and `swapchain_maintenance1`. Keep every check, in the field order of `DeviceCaps`.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+python3 - <<'EOF'
+import re
+
+
+def resolve(path, ours, theirs, result):
+    text = open(path).read()
+    blocks = list(re.finditer(r'<<<<<<< [^\n]*\n(.*?)(?:\|\|\|\|\|\|\| [^\n]*\n.*?)?=======\n(.*?)>>>>>>> [^\n]*\n', text, re.S))
+    assert len(blocks) == 1, f'{path}: {len(blocks)} conflict blocks, expected 1'
+    block = blocks[0]
+    assert block.group(1) == ours, f'{path}: unexpected petafab side:\n{block.group(1)}'
+    assert block.group(2) == theirs, f'{path}: unexpected commit side:\n{block.group(2)}'
+    open(path, 'w').write(text[:block.start()] + result + text[block.end():])
+    print(f'resolved {path}')
+
+
+resolve('tests/api_test.cpp',
+        '              !default_caps.texture_compression_astc && !default_caps.storage_input_output16 && !default_caps.indirect_mesh_draw &&\n'
+        '              !default_caps.storage_push_constant16 && !default_caps.storage_root16);\n',
+        '              !default_caps.texture_compression_astc && !default_caps.texture_compression_etc2 && !default_caps.storage_input_output16 &&\n'
+        '              !default_caps.indirect_mesh_draw && !default_caps.storage_push_constant16 && !default_caps.unified_image_layouts &&\n'
+        '              !default_caps.swapchain_maintenance1);\n',
+        '              !default_caps.texture_compression_astc && !default_caps.texture_compression_etc2 && !default_caps.storage_input_output16 &&\n'
+        '              !default_caps.indirect_mesh_draw && !default_caps.storage_push_constant16 && !default_caps.storage_root16 &&\n'
+        '              !default_caps.unified_image_layouts && !default_caps.swapchain_maintenance1);\n')
+EOF
+grep -cE '^(<<<<<<<|>>>>>>>) ' tests/api_test.cpp
+```
+
+Expected: `resolved tests/api_test.cpp` and `0` (step 3: `2`). An `AssertionError` fails the step: stop and report it.
+
+`674857d` ends with a trailer, so the new paragraph goes before it. The heredoc holds the original message unchanged, the new paragraph, and the original trailer. Replace `<task bead>` with the id of this task, and add the attribution lines that your session carries on the lines right below `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, in the same paragraph.
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+G=$(git rev-parse --absolute-git-dir)
+cat > "$G/nga-wsi-sync-msg" <<'EOF'
+fix(examples): device_info unit boundaries and API major version
+
+The PR #16 review (torus-fqx.5.10) found three gaps. print_bytes
+printed 1024 bytes as "1024 bytes" because each unit test used > and
+not >=. The API major version kept the variant bits because the decode
+had no 0x7f mask. get_device_info and get_device_memory_info had no
+runtime test, and the default-caps static_assert left out three fields
+and the device_name check.
+
+test_device_info_format includes the example with main renamed, the
+same include seam that test_startup_failures uses. test_device_info
+checks the info invariants on a real device and skips without one.
+
+Replayed onto petafab (nga-col.43.5). Resolved tests/CMakeLists.txt:
+petafab adds test_barrier_batch right after test_api. The resolution
+puts the two device info tests first, right after test_api as on main,
+and keeps petafab's block after them. Resolved tests/api_test.cpp:
+petafab adds !default_caps.storage_push_constant16 to the default-caps
+static_assert. The resolution keeps that check and adds the three
+checks of this commit, in the field order of DeviceCaps.
+
+Replayed onto petafab ee7545d (<task bead>). Resolved
+tests/api_test.cpp: petafab adds !default_caps.storage_root16 to the
+default-caps static_assert. The resolution keeps that check after
+storage_push_constant16 and puts the unified_image_layouts and
+swapchain_maintenance1 checks after it, in the field order of
+DeviceCaps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+EOF
+diff <(git log -1 --format=%B 674857d | head -n 21) <(head -n 21 "$G/nga-wsi-sync-msg"); echo "same=$?"
+```
+
+Expected: `same=0`: the first 21 lines equal the original message up to its trailer. Then add the attribution lines as said above, and commit and finish:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+G=$(git rev-parse --absolute-git-dir)
+git add tests/api_test.cpp
+git -c rerere.enabled=false commit -q -F "$G/nga-wsi-sync-msg" --author="$(git log -1 --format='%an <%ae>' 674857d)" --date="$(git log -1 --format=%aI 674857d)"; echo "commit=$?"
+GIT_EDITOR=true git -c rerere.enabled=false rebase --continue 2>&1 | tail -1; echo "continue=${PIPESTATUS[0]}"
+git status --porcelain
+rm "$G/nga-wsi-sync-msg"
+```
+
+Expected: `commit=0`, then one line that ends with `Successfully rebased and updated refs/heads/pr/16-fixes.` (the progress lines `Rebasing (5/6)` and `Rebasing (6/6)` come before it on the same line, joined by carriage returns), `continue=0`, and no status line. `32e4633` and `30a7a19` replayed with no conflict and keep their original messages (Global Constraints).
+
+- [ ] **Step 5: Check the replay**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab pr/16-fixes; echo "anc=$?"
+git -C "$M" merge-base --is-ancestor pr/16-device-diagnostics pr/16-fixes; echo "frozen=$?"
+git -C "$M" rev-list --count petafab..pr/16-fixes
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/pr-16-fixes pr/16-fixes | grep -E '^[0-9]+: '
+git -C "$M" range-diff --no-color petafab pre-wsi-sync/pr-16-fixes pr/16-fixes | grep -cE '^    [-+][-+]'
+git -C "$M" log --format='%an|%aI|%s' petafab..pr/16-fixes
+git -C "$M" diff --stat petafab pr/16-fixes
+git -C "$M" diff petafab pr/16-fixes -- include/ | wc -l
+git -C "$M" show pr/16-fixes:src/NoGraphicsAPI.cpp | grep -c '\.swapchain_maintenance1 = state->swapchain_maintenance,'
+git -C "$M" rev-parse 'pre-wsi-sync/pr-16-fixes^{commit}'
+```
+
+Expected: `anc=0` (step 1: `1`). `frozen=1`: the frozen branch is still not an ancestor. `6`. The six range-diff lines, with the new shas in place of `<new>`:
+
+```
+1:  04ca85d ! 1:  <new> feat: add device information diagnostics
+2:  7204251 = 2:  <new> feat: refactor device info output functions for improved readability
+3:  bc87646 = 3:  <new> tests: assert default device info and memory info
+4:  674857d ! 4:  <new> fix(examples): device_info unit boundaries and API major version
+5:  32e4633 ! 5:  <new> fix(vulkan): report swapchain_maintenance1 on EXT-only drivers
+6:  30a7a19 = 6:  <new> fix(examples): name out_of_memory in the device_info error switch
+```
+
+Then `6`: the changed lines of the `674857d` patch, which are the `static_assert` resolution of step 4. The `!` of `04ca85d` adds the `storage_root16` context lines and the new message paragraph, and the `!` of `32e4633` is a context line only. None of these has a second `-` or `+`, so the count leaves them out. Then the authors, newest first:
+
+```
+hohounk|2026-10-20T14:17:22+03:00|fix(examples): name out_of_memory in the device_info error switch
+hohounk|2026-10-16T21:14:10+03:00|fix(vulkan): report swapchain_maintenance1 on EXT-only drivers
+hohounk|2026-10-16T21:11:26+03:00|fix(examples): device_info unit boundaries and API major version
+Tarmo|2026-09-25T23:02:41+03:00|tests: assert default device info and memory info
+Tarmo|2026-09-20T17:19:52+03:00|feat: refactor device info output functions for improved readability
+Tarmo|2026-09-10T02:30:52+03:00|feat: add device information diagnostics
+```
+
+Then the stat: `examples/CMakeLists.txt | 1`, `examples/cube/cube.cpp | 2`, `examples/deferred_renderer/deferred_renderer.cpp | 2`, `examples/device_info/CMakeLists.txt | 3`, `examples/device_info/device_info.cpp | 103`, `examples/triangle/triangle.cpp | 2`, `include/NoGraphicsAPI/NoGraphicsAPI.hpp | 30`, `src/NoGraphicsAPI.cpp | 67`, `tests/CMakeLists.txt | 11`, `tests/api_test.cpp | 14`, `tests/device_info_format_test.cpp | 44`, `tests/device_info_test.cpp | 29` and `12 files changed, 303 insertions(+), 5 deletions(-)`. Then `63` (step 1: `90`), `1`: the caps line of `32e4633` is in place, and last `30a7a196764ce8dcd0c90bd781a759b50a068c8a`: the tag still holds the old tip. Record in the bd task notes: no commit of `pr/16-fixes` is dropped.
+
+- [ ] **Step 6: Give the worktree a fresh compile database**
+
+`petafab` adds source files, so the ignored `build-clangd/` of the worktree names an old file list. Configure it again, as `CLAUDE.md` section "clangd" says:
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S . -B build-clangd "${F[@]}" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > /tmp/nga-clangd.cfg 2>&1 \
+  && ln -sfn build-clangd/compile_commands.json compile_commands.json; echo "clangd=$?"
+git status --porcelain
+```
+
+Expected: `clangd=0` and no status line. Step 10 adds a source file, so run the same block again after step 10.
+
+- [ ] **Step 7: Build the replay, run its tests, and prove that the window test is missing**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(mktemp -d /tmp/nga-wsi-sync.XXXX); echo "B=$B"
+echo "$B" > "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/dbg" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/dbg.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/dbg" --target test_api test_device_info test_device_info_format test_presentation > "$B/base.build" 2>&1; echo build=$?
+grep -c 'warning:' "$B/base.build"
+ctest --test-dir "$B/dbg" -R '^test_(presentation|api|device_info.*)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+ctest --test-dir "$B/dbg" -R '^test_swapchain_maintenance_ext$' --no-tests=error --timeout 120 > "$B/red.ctest" 2>&1; echo "red=$?"
+grep -c 'No tests were found' "$B/red.ctest"
+```
+
+Expected: `B=/tmp/nga-wsi-sync.<id>`, `cfg=ok`, `build=0`, `0` warnings, then four `Passed` lines: `test_presentation`, `test_api`, `test_device_info` and `test_device_info_format`, then `100% tests passed, 0 tests failed out of 4`. `test_api` holds the `static_assert` of step 4, so its build is the check of that resolution. Then `red=` with a nonzero value and the count `1`: this is the RED value of step 11. A `Skipped` or `Failed` line fails the step. When `build` is not 0 because the target `test_presentation` is unknown, the configure found neither Xlib nor Wayland: read `$B/dbg.cfg` and report.
+
+- [ ] **Step 8: Build the examples of the replay**
+
+`04ca85d` changes three examples and adds `example_device_info`. Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+F=(-G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi")
+cmake -S "$W" -B "$B/ex" "${F[@]}" -DNOGRAPHICSAPI_BUILD_TESTS=OFF -DNOGRAPHICSAPI_BUILD_EXAMPLES=ON > "$B/ex.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/ex" -- -k 0 > "$B/ex.build" 2>&1; echo build=$?
+grep -c '^FAILED:' "$B/ex.build"
+grep -c 'device_info.cpp.o' "$B/ex.build"
+```
+
+Expected: `cfg=ok`, `build=0`, `0` and `1`: every example builds, `example_device_info` included. On `petafab` the examples use upstream's Linux window, so no `example_window_win32.cpp.o` failure occurs here. A `FAILED:` line fails the step: report it.
+
+- [ ] **Step 9: Write the window test**
+
+Create `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes/tests/swapchain_maintenance_ext_linux_test.cpp` with this content:
+
+```cpp
+#include <NoGraphicsAPI/NoGraphicsAPI.hpp>
+#include <vulkan/vulkan.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+namespace
+{
+uint32 hidden_extensions = 0;
+
+// Simulates a driver that exposes only VK_EXT_swapchain_maintenance_1.
+VkResult VKAPI_CALL test_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice physical, const char* layer, uint32* count, VkExtensionProperties* values)
+{
+    const VkResult result = vkEnumerateDeviceExtensionProperties(physical, layer, count, values);
+    if (!values || result != VK_SUCCESS) return result;
+    uint32 written = 0;
+    for (uint32 index = 0; index < *count; ++index)
+    {
+        if (!strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))
+        {
+            ++hidden_extensions;
+            continue;
+        }
+        values[written++] = values[index];
+    }
+    *count = written;
+    return result;
+}
+}
+
+#define vkEnumerateDeviceExtensionProperties test_vkEnumerateDeviceExtensionProperties
+#include "../src/NoGraphicsAPI.cpp"
+
+#include "example_support.hpp"
+
+namespace
+{
+uint32 failures = 0;
+uint32 reports = 0;
+
+void check(bool condition, const char* message) noexcept
+{
+    if (condition) return;
+    fprintf(stderr, "FAIL: %s\n", message);
+    ++failures;
+}
+
+void receive_report(const char* message, bool) noexcept
+{
+    fprintf(stderr, "Report: %s\n", message);
+    ++reports;
+}
+
+// Presents three frames on upstream's test window while the device sees only the EXT name. Returns 77 when the surface does not present.
+int present_case(const char* surface) noexcept
+{
+    if (!strcmp(surface, "X11"))
+    {
+        unsetenv("WAYLAND_DISPLAY");
+        unsetenv("WAYLAND_SOCKET");
+    }
+    void* window = open_example_window(nullptr, 256, 192);
+    if (!window) return 77;
+    gpu::LinuxWindow& native = *static_cast<gpu::LinuxWindow*>(window);
+    if (!strcmp(surface, "Wayland") && !native.wayland_surface)
+    {
+        printf("SKIP: the test window is not a Wayland surface.\n");
+        close_example_window(window);
+        return 77;
+    }
+    gpu::set_error_callback(receive_report);
+    const gpu::DeviceInit init = gpu::create_device({.window = window, .swapchain_format = gpu::Format::bgra8_srgb});
+    if (!init.device)
+    {
+        close_example_window(window);
+        return init.error == gpu::Error::unsupported ? 77 : 1;
+    }
+    check(hidden_extensions != 0, "the KHR swapchain_maintenance1 name is hidden from the device");
+    check(gpu::get_device_caps(init.device).swapchain_maintenance1, "caps report swapchain_maintenance1 on a presentation device");
+    gpu::CommandPool* pool = gpu::create_command_pool(init.device);
+    gpu::TimelinePoint done{.semaphore = gpu::create_timeline_semaphore(init.device)};
+    for (uint32 i = 0; i < 3; ++i)
+    {
+        if (i) gpu::wait_timeline(done);
+        gpu::reset_command_pool(pool);
+        gpu::CommandBuffer* commands = gpu::begin_commands(pool);
+        const gpu::SwapchainFrame frame = gpu::acquire(commands);
+        check(frame.render_view != nullptr, "acquire returns an image on a device with the EXT name only");
+        if (frame.render_view)
+        {
+            gpu::begin_render_pass(commands, {.colors = {{.render_view = frame.render_view, .load = gpu::LoadOp::clear}}});
+            gpu::end_render_pass(commands);
+        }
+        gpu::end_commands(commands);
+        ++done.value;
+        if (frame.render_view)
+            gpu::submit_and_present(init.device, {.commands = {commands}, .completion = done});
+        else
+            gpu::submit(init.device, {.commands = {commands}, .completion = done});
+    }
+    gpu::wait_idle(init.device);
+    check(reports == 0, "presentation reports no diagnostic");
+    gpu::destroy_command_pool(pool);
+    gpu::destroy_timeline_semaphore(done.semaphore);
+    gpu::destroy_device(init.device);
+    close_example_window(window);
+    printf("EXT swapchain_maintenance1 on %s: %u failures\n", surface, failures);
+    return failures ? 1 : 0;
+}
+}
+
+// Each surface runs in a child process, so that the X11 case starts without the Wayland display. A case that skips does not fail the other.
+int main()
+{
+    const char* const surfaces[]{"Wayland", "X11"};
+    uint32 passed = 0;
+    uint32 failed = 0;
+    for (const char* surface : surfaces)
+    {
+        fflush(stdout);
+        const pid_t child = fork();
+        if (child == 0)
+        {
+            const int result = present_case(surface);
+            fflush(stdout);
+            _Exit(result);
+        }
+        int status = 0;
+        const bool exited = child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status);
+        const int result = exited ? WEXITSTATUS(status) : 1;
+        printf("%s: %s\n", surface, result == 0 ? "passed" : result == 77 ? "skipped" : "FAILED");
+        if (result == 0) ++passed;
+        else if (result != 77) ++failed;
+    }
+    printf("EXT swapchain_maintenance1 cases: %u passed, %u failed\n", passed, failed);
+    return failed ? 1 : passed ? 0 : 77;
+}
+```
+
+How the old cases map to this file:
+- `18a1a40`: the mode `--present-ext-swapchain-maintenance1` of `test_startup_failures` hid the KHR name and ran the present case. Its two checks keep their FAIL texts: `the KHR swapchain_maintenance1 name is hidden from the device` and `caps report swapchain_maintenance1 on a presentation device`. The present case also checked that presentation reports no diagnostic: `reports` counts each report of the error callback, as `receive_error` of `test_startup_failures` did. The old case presented 5 frames on each surface. Here each surface presents 3 frames, and acquire must return an image: a frame without one presents nothing. The extent and resize checks of the old present case are not repeated: `test_presentation` checks the acquired extent and the resize, and `test_zero_extent` of `linux-wsi` checks the zero extent (Global Constraints).
+- `12ce343`: the filter counts the hidden name and continues, in the form that `12ce343` gave it inside upstream's wrapper. This executable has no other wrapper, so the filter is the whole wrapper (assumption A3).
+- One run per surface, `Wayland` and `X11`, each in a child process, as the old present case ran each surface that presents. The X11 child unsets `WAYLAND_DISPLAY` and `WAYLAND_SOCKET`, so `open_example_window` opens an X11 window. The `headless` surface is gone (Global Constraints). On this machine it never presented.
+
+- [ ] **Step 10: Register the test**
+
+In `/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes/tests/CMakeLists.txt`, replace:
+
+```cmake
+add_test(NAME test_device_info_format COMMAND test_device_info_format ${CMAKE_CURRENT_BINARY_DIR}/device_info_format.txt)
+```
+
+with:
+
+```cmake
+add_test(NAME test_device_info_format COMMAND test_device_info_format ${CMAKE_CURRENT_BINARY_DIR}/device_info_format.txt)
+
+if(TARGET NoGraphicsAPI_linux_window)
+    # The driver reports only VK_EXT_swapchain_maintenance_1: the test hides the KHR name.
+    add_executable(test_swapchain_maintenance_ext swapchain_maintenance_ext_linux_test.cpp)
+    NoGraphicsAPI_disable_exceptions(test_swapchain_maintenance_ext)
+    target_link_libraries(test_swapchain_maintenance_ext PRIVATE NoGraphicsAPI_linux_window Vulkan::Vulkan)
+    add_test(NAME test_swapchain_maintenance_ext COMMAND test_swapchain_maintenance_ext)
+    set_tests_properties(test_swapchain_maintenance_ext PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60
+        FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+endif()
+```
+
+The old text occurs once: the device info test that `674857d` adds after `test_api`. `NoGraphicsAPI_linux_window` carries `NoGraphicsAPI::NoGraphicsAPI` (include path, C++20), `X11::X11` and `NOGRAPHICSAPI_X11` when Xlib is found. The included `src/NoGraphicsAPI.cpp` defines every `gpu::` symbol, so the linker takes no member of the static `NoGraphicsAPI` library. `Vulkan::Vulkan` is named because the included source calls the loader itself. Then run the block of step 6 again. Expected: `clangd=0` and no status line except `?? tests/swapchain_maintenance_ext_linux_test.cpp` and ` M tests/CMakeLists.txt`.
+
+- [ ] **Step 11: Run the test to see it pass**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build"); echo "B=$B"
+cmake --build "$B/dbg" --target test_swapchain_maintenance_ext test_api test_device_info test_device_info_format test_presentation > "$B/green.build" 2>&1; echo build=$?
+grep -c 'warning:' "$B/green.build"
+ctest --test-dir "$B/dbg" -R '^test_(presentation|api|device_info.*|swapchain_maintenance_ext)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+for run in 1 2 3; do "$B/dbg/tests/test_swapchain_maintenance_ext" 2>&1 | grep -E '^(Wayland|X11):|cases:'; echo "rc=${PIPESTATUS[0]}"; done
+```
+
+Before (step 7): `No tests were found` for `^test_swapchain_maintenance_ext$`. After: the `B=` line of step 7, `build=0`, `0` warnings, five `Passed` lines (the four of step 7 and `test_swapchain_maintenance_ext`), `100% tests passed, 0 tests failed out of 5`, then three times:
+
+```
+Wayland: passed
+X11: passed
+EXT swapchain_maintenance1 cases: 2 passed, 0 failed
+rc=0
+```
+
+A `skipped` line here fails the step (Global Constraints): this machine presents on both surfaces and its driver exposes `VK_EXT_swapchain_maintenance1` (trial of 2026-12-13). A `FAILED` line fails the step: run the binary again without the `grep` and report its `FAIL:` and `Report:` lines. If the binary is not at `$B/dbg/tests/test_swapchain_maintenance_ext`, find it with `find "$B/dbg" -name test_swapchain_maintenance_ext -type f` and use that path here and in steps 12 to 14.
+
+- [ ] **Step 12: Check the per-case skips**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET "$B/dbg/tests/test_swapchain_maintenance_ext" 2>&1 | grep -E 'SKIP:|^(Wayland|X11):|cases:'; echo "x11only=${PIPESTATUS[0]}"
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u DISPLAY "$B/dbg/tests/test_swapchain_maintenance_ext" 2>&1 | grep -E 'SKIP:|^(Wayland|X11):|cases:'; echo "none=${PIPESTATUS[0]}"
+```
+
+Expected, first run (no Wayland):
+
+```
+SKIP: the test window is not a Wayland surface.
+Wayland: skipped
+X11: passed
+EXT swapchain_maintenance1 cases: 1 passed, 0 failed
+x11only=0
+```
+
+Second run (no display):
+
+```
+Wayland: skipped
+X11: skipped
+EXT swapchain_maintenance1 cases: 0 passed, 0 failed
+none=77
+```
+
+A case that skips does not fail the other, and the executable exits 77 only when no case ran.
+
+- [ ] **Step 13: Run the tests in a Release build**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake -S "$W" -B "$B/rel" -G Ninja -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_CXX_FLAGS=-stdlib=libc++ "-DCMAKE_EXE_LINKER_FLAGS=-stdlib=libc++ -lc++abi" \
+    -DCMAKE_BUILD_TYPE=Release -DNOGRAPHICSAPI_BUILD_TESTS=ON -DNOGRAPHICSAPI_BUILD_EXAMPLES=OFF > "$B/rel.cfg" 2>&1 && echo cfg=ok
+cmake --build "$B/rel" --target test_api test_device_info test_device_info_format test_swapchain_maintenance_ext > "$B/rel.build" 2>&1; echo build=$?
+grep -c 'warning:' "$B/rel.build"
+ctest --test-dir "$B/rel" -R '^test_(api|device_info.*|swapchain_maintenance_ext)$' --no-tests=error --timeout 120 2>&1 | grep -E 'Test +#|tests passed|Failed'
+```
+
+Expected: `cfg=ok`, `build=0`, `0` warnings, four `Passed` lines (`test_api`, `test_device_info`, `test_device_info_format` and `test_swapchain_maintenance_ext`) and `100% tests passed, 0 tests failed out of 4`.
+
+- [ ] **Step 14: Prove that each check can fail**
+
+Run each call in its own Bash call with a 600000 ms timeout.
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_swapchain_maintenance_ext >/dev/null && $B/dbg/tests/test_swapchain_maintenance_ext" \
+    --expect '^FAIL: caps report swapchain_maintenance1 on a presentation device' \
+    --edit src/NoGraphicsAPI.cpp '.swapchain_maintenance1 = state->swapchain_maintenance,' '.swapchain_maintenance1 = selected.khr_swapchain_maintenance1,'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_swapchain_maintenance_ext >/dev/null && $B/dbg/tests/test_swapchain_maintenance_ext" \
+    --expect '^FAIL: the KHR swapchain_maintenance1 name is hidden from the device' \
+    --edit tests/swapchain_maintenance_ext_linux_test.cpp 'if (!strcmp(values[index].extensionName, VK_KHR_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME))' \
+           'if (!strcmp(values[index].extensionName, "VK_KHR_no_such_extension"))'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_swapchain_maintenance_ext >/dev/null && $B/dbg/tests/test_swapchain_maintenance_ext" \
+    --expect '^FAIL: acquire returns an image on a device with the EXT name only' \
+    --edit tests/swapchain_maintenance_ext_linux_test.cpp 'const gpu::SwapchainFrame frame = gpu::acquire(commands);' \
+           'native.extent = {}; const gpu::SwapchainFrame frame = gpu::acquire(commands);'
+```
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cd "$W"
+bash ~/.claude/skills/writing-plans/mutate.sh \
+    --run "cmake --build $B/dbg --target test_swapchain_maintenance_ext >/dev/null && $B/dbg/tests/test_swapchain_maintenance_ext" \
+    --expect '^FAIL: presentation reports no diagnostic' \
+    --edit src/NoGraphicsAPI.cpp 'device->next_present_context = (device->next_present_context + 1) % device->present_context_count;' \
+           'device->next_present_context = (device->next_present_context + 1) % device->present_context_count; if (error_callback) error_callback("probe", false);'
+```
+
+Expected: the first line of each call is `KILLED`.
+- The first mutant puts back the caps line that `32e4633` replaced. On a device that enabled only the EXT name, the caps then report `swapchain_maintenance1 = false`, and both surfaces print the line. This is the bug of torus-fqx.5.8.
+- The second mutant makes the filter hide nothing, so the device sees the KHR name. Both surfaces print the line.
+- The third mutant sets the extent of the window to zero before each acquire. On Wayland acquire then returns no image, and the `Wayland` case prints the line three times. The `X11` case passes: an X11 window has a fixed extent.
+- The fourth mutant makes each present report a diagnostic, so `reports` is not zero after the frames. Its old text occurs once, in `submit_and_present`.
+
+`SURVIVED` or `WRONG REASON` is a finding: stop and report the output. The last mutant leaves its build in `$B/dbg`, and step 15 rebuilds it. After the four calls, `git -C "$W" status --porcelain` prints the two lines of step 10 and nothing else.
+
+- [ ] **Step 15: Run the full Debug suite**
+
+Run with a 600000 ms Bash timeout:
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+B=$(cat "$(git -C "$W" rev-parse --absolute-git-dir)/nga-wsi-sync-build")
+cmake --build "$B/dbg" > "$B/full.build" 2>&1; echo build=$?
+timeout -k 5 540 ctest --test-dir "$B/dbg" --timeout 120 > "$B/full.ctest" 2>&1; echo "suite=$?"
+grep -E 'tests passed|Failed|\*\*\*' "$B/full.ctest"
+grep -cE ' test_(swapchain_maintenance_ext|device_info|device_info_format) \.+ +Passed' "$B/full.ctest"
+```
+
+Expected: `build=0`, `suite=0`, `100% tests passed, 0 tests failed out of 62`, and `3`: the window test and both device info tests ran in the suite. A `***Skipped` line or another failure fails the step: report it. When `test_command_context` is the only failure ("Timestamp readback failed in batch 3"), it is the known flake (Global Constraints): record it in the bd task notes and run this step once more.
+
+- [ ] **Step 16: Commit the window test**
+
+```bash
+cd /home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+git status --porcelain
+git add tests/swapchain_maintenance_ext_linux_test.cpp tests/CMakeLists.txt
+git commit -m "test(vulkan): present with only the EXT swapchain_maintenance1 on upstream's test window (<task bead>)" \
+  -m "Folds the case of presentation-pr/16 (18a1a40, 12ce343) into pr/16-fixes. It ran as the mode
+--present-ext-swapchain-maintenance1 of test_startup_failures, on surfaces from the WSI callbacks of the old
+linux-wsi, which petafab ee7545d replaced with LinuxWindow. test_swapchain_maintenance_ext hides the KHR name
+from vkEnumerateDeviceExtensionProperties, opens upstream's test window and presents three frames. It checks
+that the name was hidden, that the caps report swapchain_maintenance1 (32e4633, torus-fqx.5.8), that acquire
+returns an image, and that presentation reports no diagnostic. The checks keep their FAIL texts." \
+  -m "Each surface runs in a child process, Wayland and X11, and a case skips where its window does not open or
+does not present. The headless surface case is gone: LinuxWindow takes a real Wayland or X11 window only. The
+extent checks of the old present case are not repeated: test_presentation and test_zero_extent make them." \
+  -m "The test includes src/NoGraphicsAPI.cpp, as test_startup_failures does, to replace the extension query.
+Upstream's wrapper lives in test_startup_failures, so this executable carries its own, with the filter in the
+form of 12ce343. The registration sits after the device info tests of this topic, inside
+if(TARGET NoGraphicsAPI_linux_window), so it does not meet the window tests of other topics at a merge."
+git rev-list --count petafab..pr/16-fixes
+```
+
+Add the attribution lines that your session carries as the last `-m` paragraph (Global Constraints). Expected: the status lists `?? tests/swapchain_maintenance_ext_linux_test.cpp` and ` M tests/CMakeLists.txt` and nothing else, then the count `7`. Before: `6`.
+
+- [ ] **Step 17: Check the acceptance criteria on the branch**
+
+```bash
+M=/home/hoho/katsepolygon/forks/NoGraphicsAPI
+git -C "$M" merge-base --is-ancestor petafab pr/16-fixes; echo "anc=$?"
+git -C "$M" merge-base --is-ancestor pr/16-device-diagnostics pr/16-fixes; echo "frozen=$?"
+git -C "$M" rev-list --count petafab..pr/16-fixes
+git -C "$M" diff petafab pr/16-fixes -- include/ | grep -cE '^[-+].*(create_surface|drawable_extent|wsi_user|instance_extension)'
+git -C "$M" show pr/16-fixes:tests/swapchain_maintenance_ext_linux_test.cpp | grep -cE 'create_surface|headless|wsi_user|instance_extension'
+git -C "$M" show pre-wsi-sync/presentation-pr-16:tests/startup_failures_test.cpp | grep -cE 'create_surface|headless|wsi_user|instance_extension'
+git -C "$M" show pr/16-fixes:tests/CMakeLists.txt | grep -B5 -A2 'add_test(NAME test_swapchain_maintenance_ext' | grep -cE 'if\(TARGET NoGraphicsAPI_linux_window\)|SKIP_RETURN_CODE 77'
+git -C "$M" diff --stat petafab pr/16-fixes | tail -1
+git -C "$M" log --format=%s petafab..pr/16-fixes
+git -C "$M" rev-parse 'pre-wsi-sync/pr-16-fixes^{commit}' 'pre-wsi-sync/presentation-pr-16^{commit}'
+for b in linux-wsi validation-forwarding device-lost clang-warnings debug-utils; do
+    git -C "$M" merge-tree --write-tree --name-only pr/16-fixes "$b" | tail -n +2; echo "mt-$b=${PIPESTATUS[0]}"
+done
+```
+
+Expected:
+- `anc=0` (step 1: `1`), `frozen=1` (step 1: `1`, the acceptance criterion), `7` (step 1: `6`).
+- `0`: no retired callback name in the header diff. This is a guard, not a RED/GREEN check: `pr/16-fixes` never carried a callback, and step 1's header diff also prints `0` with this command.
+- `0` for the new test and `35` for the old test file of `pre-wsi-sync/presentation-pr-16`: the case no longer uses `create_surface`, a headless surface or the instance extension list.
+- `2`: the registration has its `if(TARGET NoGraphicsAPI_linux_window)` line five lines above it and its `SKIP_RETURN_CODE 77` line below it. On `petafab` the same command prints `0`, because no such test exists.
+- `13 files changed, 452 insertions(+), 5 deletions(-)`.
+- The subjects, newest first: the subject of step 16, then the six subjects of step 5 in the same order.
+- `30a7a196764ce8dcd0c90bd781a759b50a068c8a` and `12ce343a82263f18f7264ce0b2ebb206052c2796`: the tags still hold the old tips.
+- `mt-linux-wsi=0`, `mt-validation-forwarding=0`, `mt-device-lost=0`, `mt-clang-warnings=0` and `mt-debug-utils=0`, each with no line before it: a clean merge prints the tree sha alone, and `tail` drops it. The trial measured `device-lost` with its two replayed commits. When Task 4 has committed its window test by now, `device-lost` holds three, and its registration sits in the `if(NOT APPLE)` block, away from the registration of step 10. A conflict here is not resolved in this task: report it, and Task 10 resolves it on a topic, as the Global Constraints require.
+
+- [ ] **Step 18: Clean up and record**
+
+```bash
+W=/home/hoho/katsepolygon/forks/NoGraphicsAPI/.worktrees/pr16-fixes
+G=$(git -C "$W" rev-parse --absolute-git-dir)
+tmp-rm "$(cat "$G/nga-wsi-sync-build")"
+rm "$G/nga-wsi-sync-build"
+git -C "$W" status --porcelain
+git -C "$W" rev-parse pr/16-fixes
+```
+
+Expected: no status line and the tip sha. Append to the bd task notes:
+- The tip sha and the outputs of steps 5, 7, 8, 11, 12, 13, 14, 15 and 17.
+- The range-diff of step 5: `04ca85d` and `674857d` replayed with the resolutions of steps 3 and 4. `7204251`, `bc87646`, `32e4633` and `30a7a19` replayed with no conflict, `32e4633` with one changed context line. No commit of `pr/16-fixes` is dropped. `pr/16-device-diagnostics` is not an ancestor.
+- The fold: `18a1a40` and `12ce343` of `presentation-pr/16` are folded into the commit of step 16. `4cb96f2`, the merge of `pr/16-fixes` into `presentation-pr/16`, is not carried: the topic leaves the queue (Task 10).
+- The old tests and where each one went:
+  - `test_device_info`, `test_device_info_format`, `test_api` and every upstream test of `pre-wsi-sync/pr-16-fixes`: replayed, Passed in Debug (steps 7, 15) and, for the first three, in Release (step 13).
+  - `test_startup_failures_present_ext_swapchain_maintenance1` of `pre-wsi-sync/presentation-pr-16`: the two cases of `test_swapchain_maintenance_ext`, each `passed` (step 11). On the old tag it Passed on the Wayland and the X11 surface (trial of 2026-12-13). Its headless surface is retired: a headless surface is not a `LinuxWindow` (Global Constraints), and no GPU of this machine presents to one.
+  - `test_startup_failures_present` and `test_startup_failures_validation_forwarding` of `pre-wsi-sync/presentation-pr-16` come from the old `linux-wsi` commits. Task 3 records their outcome, and `validation-forwarding` (Task 2) carries the validation cases.
+- For Task 10: the CTest name `test_swapchain_maintenance_ext`. The gate selects it with `^test_(presentation|zero_extent|device_lost_present|swapchain_maintenance_ext)$` in the suite, and adds `swapchain_maintenance_ext` to the `-R` regex of the Release run. The merges of `pr/16-fixes` with `linux-wsi`, `validation-forwarding`, `device-lost`, `clang-warnings` and `debug-utils` are clean (step 17).
 
 ---
 
