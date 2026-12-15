@@ -188,14 +188,8 @@ TEST_CREATE(vkCreateInstance, (const VkInstanceCreateInfo* info, const VkAllocat
     (info, allocator, instance), instances)
 TEST_CREATE(vkCreateBuffer, (VkDevice device, const VkBufferCreateInfo* info, const VkAllocationCallbacks* allocator, VkBuffer* buffer),
     (device, info, allocator, buffer), buffers)
-VkResult VKAPI_CALL test_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator, VkDeviceMemory* memory)
-{
-    if (inject("vkAllocateMemory")) return failure_result;
-    const VkResult result = vkAllocateMemory(device, info, allocator, memory);
-    if (result == VK_SUCCESS) ++live.memory;
-    last_memory_type = info->memoryTypeIndex;
-    return result;
-}
+TEST_CREATE(vkAllocateMemory, (VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator, VkDeviceMemory* memory),
+    (device, info, allocator, memory), memory)
 TEST_CREATE(vkCreateSemaphore, (VkDevice device, const VkSemaphoreCreateInfo* info, const VkAllocationCallbacks* allocator, VkSemaphore* semaphore),
     (device, info, allocator, semaphore), semaphores)
 TEST_CREATE(vkCreateImage, (VkDevice device, const VkImageCreateInfo* info, const VkAllocationCallbacks* allocator, VkImage* image),
@@ -255,6 +249,13 @@ void VKAPI_CALL test_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, u
 #undef TEST_DESTROY
 #undef TEST_RESULT
 
+VkResult VKAPI_CALL record_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator,
+                                            VkDeviceMemory* memory)
+{
+    last_memory_type = info->memoryTypeIndex;
+    return test_vkAllocateMemory(device, info, allocator, memory);
+}
+
 VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo* info,
                                        const VkAllocationCallbacks* allocator, VkDevice* device)
 {
@@ -308,7 +309,7 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
 #define vkGetDescriptorSetLayoutSupport test_vkGetDescriptorSetLayoutSupport
 #define vkCreateDevice test_vkCreateDevice
 #define vkCreateBuffer test_vkCreateBuffer
-#define vkAllocateMemory test_vkAllocateMemory
+#define vkAllocateMemory record_vkAllocateMemory
 #define vkBindBufferMemory test_vkBindBufferMemory
 #define vkMapMemory test_vkMapMemory
 #define vkCreateSemaphore test_vkCreateSemaphore
