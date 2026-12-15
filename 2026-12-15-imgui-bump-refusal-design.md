@@ -93,7 +93,7 @@ For each of these frames, get `n = BumpBytes(draw_data)` after `ImGui::Render`, 
 3. A frame with many draw commands that change the texture and the sampler, so it opens several roots, and with one callback-only draw list.
 
 Frames 1 and 2 start the bump storage at the start of the staging heap.
-Frame 3 has no texture work. After its `UpdateTextures`, it calls `RenderDrawData` once for each multiple of 16 below `DeviceCaps::root_alignment`, inside one render pass, each time with a new bump of `n` bytes that starts at that offset into the staging heap.
+Frame 3 has no texture work. After its `UpdateTextures`, it calls `RenderDrawData` once for each multiple of 16 below `DeviceCaps::root_alignment`, inside one render pass, each time with a new bump of `n` bytes in its own part of the staging heap. Each part starts at that offset above a multiple of the root alignment, and no two parts overlap, because the GPU reads all of them at submit.
 The heap start satisfies `DeviceCaps::root_alignment` (`NoGraphicsAPI.hpp`, the comment of `create_gpu_heap`), so the sweep gives the first root of the frame each possible padding, the worst one too.
 The case builds its frames itself, not with `render_frame`, because `render_frame` takes a 16-byte probe allocation between the two calls.
 
