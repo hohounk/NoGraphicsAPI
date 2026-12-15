@@ -67,7 +67,7 @@ The byte comments of `UpdateTextures` and `RenderDrawData` stay as they are: the
 
 ### Backend (`utility/src/imgui_impl_nographicsapi.cpp`)
 
-- `BackendData` gets `root_alignment`, set at Init from `gpu::get_device_caps(info->device).root_alignment`.
+- `BumpBytes` reads the root alignment with `gpu::get_device_caps(data->device).root_alignment`. `BackendData` keeps no copy of it.
 - One helper gives the staging bytes of one texture. `UpdateTextures` uses the same helper, or the same decision function, to pick between one upload of `UpdateRect` and one upload per rect. The two cannot disagree.
 - `BumpBytes` returns the sum of three parts. `step(x)` is `x` rounded up to `gpu::BumpAllocator::alignment` (16), as each allocation of the bump is.
   - Staging: for each texture of `data->Textures` with `ImTextureStatus_WantCreate`, `step(Width * Height * 4)`. For each with `ImTextureStatus_WantUpdates`, `step(UpdateRect.w * UpdateRect.h * 4)` when the decision picks `UpdateRect`, else the sum of `step(w * h * 4)` over its rects.
@@ -89,7 +89,7 @@ New case `bump_bytes` (ctest `test_imgui_backend_bump_bytes`), in the `foreach` 
 For each of these frames, get `n = BumpBytes(draw_data)` after `ImGui::Render`, then record both calls with a new bump over exactly `n` bytes of the fixture staging heap:
 
 1. The first frame, which creates the font atlas.
-2. A frame with a dense and a sparse texture update, built as `dense_update` builds them.
+2. A frame with a dense and a sparse texture update. The dense `UpdateRect` and the first sparse rect take 72 and 36 bytes, which are not multiples of 16. The last rect takes exactly 16 bytes, because the last allocation of a bump needs no step and would hide a missing one.
 3. A frame with many draw commands that change the texture and the sampler, so it opens several roots, and with one callback-only draw list.
 
 Frames 1 and 2 start the bump storage at the start of the staging heap.
