@@ -951,6 +951,13 @@ void destroy_gpu_heap(const GpuHeap& heap) noexcept
     }
 }
 
+MemoryBudget get_memory_budget(const Device* device, MemoryType memory) noexcept
+{
+    assert(device && "get_memory_budget called with a null device");
+    (void)memory;
+    return {};
+}
+
 TextureHeap create_texture_heap(Device* device, uint64 byte_count) noexcept
 {
     @autoreleasepool
