@@ -36,7 +36,6 @@ struct BackendData
     uint32 frames_in_flight = 0;
     uint32 srgb = 0;
     uint32 sampler = 0; // The sampler descriptor of the draws that follow: 0 linear, 1 nearest.
-    uint64 root_alignment = 0; // DeviceCaps::root_alignment of the device.
     bool reset = false; // Set by reset_render_state. RenderDrawData rebinds the render state and clears it.
 };
 
@@ -182,7 +181,6 @@ bool ImGui_ImplNoGraphicsAPI_Init(const ImGui_ImplNoGraphicsAPI_InitInfo* info)
         .max_textures = info->maxTextures,
         .frames_in_flight = info->framesInFlight,
         .srgb = gpu::get_texture_format_info(info->colorFormat).srgb,
-        .root_alignment = gpu::get_device_caps(info->device).root_alignment,
     };
 
     io.BackendRendererUserData = data;
@@ -249,16 +247,19 @@ uint64 ImGui_ImplNoGraphicsAPI_BumpBytes(const ImDrawData* draw_data)
         for (const ImTextureData* texture : *draw_data->Textures)
         {
             if (texture->Status == ImTextureStatus_WantCreate)
-                bytes += bump_step(uint64(texture->Width) * uint64(texture->Height) * 4);
-            else if (texture->Status == ImTextureStatus_WantUpdates && uploads_update_rect(*texture))
-                bytes += bump_step(uint64(texture->UpdateRect.w) * texture->UpdateRect.h * 4);
+                bytes += bump_step(uint64(texture->Width) * texture->Height * 4);
             else if (texture->Status == ImTextureStatus_WantUpdates)
-                for (const ImTextureRect& rect : texture->Updates) bytes += bump_step(uint64(rect.w) * rect.h * 4);
+            {
+                if (uploads_update_rect(*texture))
+                    bytes += bump_step(uint64(texture->UpdateRect.w) * texture->UpdateRect.h * 4);
+                else
+                    for (const ImTextureRect& rect : texture->Updates) bytes += bump_step(uint64(rect.w) * rect.h * 4);
+            }
         }
     if (draw_data->TotalVtxCount > 0)
         bytes += bump_step(uint64(draw_data->TotalVtxCount) * sizeof(ImGuiNgaVertex)) + bump_step(uint64(draw_data->TotalIdxCount) * sizeof(ImDrawIdx));
     // A root starts only at a command without a callback. Each root takes at most its padding to the root alignment and its 16-byte step.
-    const uint64 root_bytes = data->root_alignment - gpu::BumpAllocator::alignment + bump_step(sizeof(ImGuiNgaRoot));
+    const uint64 root_bytes = gpu::get_device_caps(data->device).root_alignment - gpu::BumpAllocator::alignment + bump_step(sizeof(ImGuiNgaRoot));
     for (const ImDrawList* list : draw_data->CmdLists)
         for (const ImDrawCmd& command : list->CmdBuffer)
             if (!command.UserCallback) bytes += root_bytes;
