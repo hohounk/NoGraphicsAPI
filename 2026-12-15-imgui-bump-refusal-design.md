@@ -1,3 +1,12 @@
+---
+spec-review:
+  reviewers: [comprehension, zoom-out, code-reality]
+  missing: []
+  kept: 9
+  rejected: 0
+  deferred: []
+---
+
 # ImGui backend: one source for the bump size
 
 Topic: `imgui-backend`. Beads: torus-fqx.344 (torus-engine bd, the request), a new nga-col bead for the fork change (see "Beads").
@@ -65,7 +74,7 @@ The byte comments of `UpdateTextures` and `RenderDrawData` stay as they are: the
   - Vertices and indices: when `TotalVtxCount > 0`, `step(TotalVtxCount * sizeof(ImGuiNgaVertex)) + step(TotalIdxCount * sizeof(ImDrawIdx))`.
   - Roots: the count of commands without `UserCallback` in all lists, times `root_alignment - 16 + step(sizeof(ImGuiNgaRoot))`.
     A root starts only at a command without a callback, so the count bounds the roots. The roots part counts also when `TotalVtxCount` is 0, because the draw loop still runs.
-  - The render parts are 0 when `RenderDrawData` returns early: a framebuffer width or height of 0 or less, or no command list.
+  - `BumpBytes` does not copy the early return of `RenderDrawData` (a framebuffer of size 0, or no command list). The bound stays safe without it, and a copy of that rule could drift.
 - The three asserts on allocation results stay.
 
 ### Callers in the fork
@@ -83,7 +92,9 @@ For each of these frames, get `n = BumpBytes(draw_data)` after `ImGui::Render`, 
 2. A frame with a dense and a sparse texture update, built as `dense_update` builds them.
 3. A frame with many draw commands that change the texture and the sampler, so it opens several roots, and with one callback-only draw list.
 
-The bump storage starts 16 bytes after the start of the staging heap. The heap start satisfies `DeviceCaps::root_alignment` (`NoGraphicsAPI.hpp`, the comment of `create_gpu_heap`), so the first root gets the worst padding when the root alignment is larger than 16.
+Frames 1 and 2 start the bump storage at the start of the staging heap.
+Frame 3 has no texture work. After its `UpdateTextures`, it calls `RenderDrawData` once for each multiple of 16 below `DeviceCaps::root_alignment`, inside one render pass, each time with a new bump of `n` bytes that starts at that offset into the staging heap.
+The heap start satisfies `DeviceCaps::root_alignment` (`NoGraphicsAPI.hpp`, the comment of `create_gpu_heap`), so the sweep gives the first root of the frame each possible padding, the worst one too.
 The case builds its frames itself, not with `render_frame`, because `render_frame` takes a 16-byte probe allocation between the two calls.
 
 The case passes when each frame records and submits. The suite build of the gate has no `CMAKE_BUILD_TYPE`, so the asserts are on. A bound that is too small aborts the case on a backend assert. The `FAIL_REGULAR_EXPRESSION` of the topic block fails the case on a validation message.
@@ -95,6 +106,8 @@ The existing cases do not change. `dense_update` keeps its 144 and 96 bytes.
 
 After the merge into `integration`, file a bead under torus-fqx: bump `TORUS_NGA_TAG`, make `OverlayBumpBytes` call `ImGui_ImplNoGraphicsAPI_BumpBytes` or replace it, and delete `kBackendVertexBytes`, `kBackendRootBytes`, `UploadBytes` and `TextureBytes`.
 `Overlay::Record` keeps its "reserve once, skip with a WARN" logic.
+The bead also names `tests/Unit/App/OverlayBumpTests.cpp` and the declaration of `OverlayBumpBytes` in `src/App/Overlay.hpp`.
+Those unit tests build draw data with no GPU, and `BumpBytes` needs a backend made by `ImGui_ImplNoGraphicsAPI_Init` with a device. So the suite is deleted, or its cases move to the GPU overlay tests.
 
 ## Beads
 
@@ -103,7 +116,7 @@ After the merge into `integration`, file a bead under torus-fqx: bump `TORUS_NGA
 - nga-col.40: a full bump in `UpdateTextures` asserts, and the bump has no `remaining()`. Its criteria ask for a skip without an assert and for `remaining()`. The owner's pick rejects both. This work does not close it as written.
 - nga-col.65: other assert-only contracts of the backend (`allocate_slot`, the Init failure path). Not in scope.
 
-A new nga-col bead tracks `BumpBytes`. nga-col.40 gets a note with the owner's decision.
+A new nga-col bead tracks `BumpBytes`. nga-col.40 is closed as won't-do, with the owner's decision in its notes, as nga-col.67 was closed (`2026-12-13-linux-window-error-design.md`). An open nga-col.40 would invite a later session to build the refusal again.
 
 ## Left to the builder
 
