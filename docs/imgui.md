@@ -54,6 +54,7 @@ A texture update costs `UpdateRect.w * UpdateRect.h * 4` when the sum of the are
 and `w * h * 4` for each rect otherwise.
 Each allocation rounds up to 16 bytes, and each root starts at a multiple of `root_alignment`. The largest single need is a new font atlas.
 When ImGui grows the atlas, it asks for a new texture of the larger size.
+Call `ImGui_ImplNoGraphicsAPI_BumpBytes` after `ImGui::Render` and before `UpdateTextures` for an upper bound on the bytes of both calls from this bump.
 An allocation that does not fit is a programmer error, and the backend asserts.
 
 ## Textures and root data

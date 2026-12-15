@@ -30,6 +30,10 @@ IMGUI_IMPL_API ImTextureID ImGui_ImplNoGraphicsAPI_AddTexture(gpu::Texture* text
 // Frees the slot of an AddTexture id. Call it only after no frame in flight uses the id. Shutdown frees every such slot and
 // destroys none of the textures: destroy each texture after RemoveTexture or Shutdown.
 IMGUI_IMPL_API void ImGui_ImplNoGraphicsAPI_RemoveTexture(ImTextureID id);
+// An upper bound on the bytes that UpdateTextures and RenderDrawData together take from a bump made with DeviceCaps::root_alignment.
+// Call it after ImGui::Render and before UpdateTextures, which changes the texture statuses that it reads.
+IMGUI_IMPL_API uint64 ImGui_ImplNoGraphicsAPI_BumpBytes(const ImDrawData* data);
+
 // Record outside a render pass, before RenderDrawData. Creates, updates and destroys the textures of data->Textures.
 // The staging bytes come from bump: a new texture costs width * height * 4 bytes. A texture update costs UpdateRect.w * UpdateRect.h * 4
 // bytes when the sum of the areas of its rects is at least half the area of UpdateRect, and w * h * 4 bytes for each rect otherwise.
