@@ -38,6 +38,9 @@ thread_local bool hide_geometry_shader = false;
 thread_local VkBool32 enabled_barycentric = VK_FALSE;
 thread_local VkBool32 enabled_geometry_shader = VK_FALSE;
 thread_local bool enabled_barycentric_extension = false;
+thread_local bool hide_memory_budget = false;
+thread_local bool enabled_memory_budget_extension = false;
+thread_local uint32 last_memory_type = VK_MAX_MEMORY_TYPES;
 thread_local uint32 advertised_api_version = 0;
 thread_local uint32 descriptor_layout_limit = 0;
 thread_local uint32 device_extension_queries = 0;
@@ -68,12 +71,13 @@ VkResult VKAPI_CALL test_vkEnumerateDeviceExtensionProperties(VkPhysicalDevice p
     if (advertised_device_extensions.data && (!reject_first_device_only || device_extension_queries++ == 0))
         return enumerate_extensions(advertised_device_extensions, count, values);
     const VkResult result = vkEnumerateDeviceExtensionProperties(physical, layer, count, values);
-    if ((hide_address_commands || force_descriptor_buffer || descriptor_layout_limit) && values && result == VK_SUCCESS)
+    if ((hide_address_commands || hide_memory_budget || force_descriptor_buffer || descriptor_layout_limit) && values && result == VK_SUCCESS)
     {
         uint32 written = 0;
         for (uint32 index = 0; index < *count; ++index)
         {
             if (hide_address_commands && !strcmp(values[index].extensionName, VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME)) continue;
+            if (hide_memory_budget && !strcmp(values[index].extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) continue;
             if ((force_descriptor_buffer || descriptor_layout_limit) && !strcmp(values[index].extensionName, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME)) continue;
             values[written++] = values[index];
         }
@@ -284,6 +288,13 @@ void VKAPI_CALL test_vkFreeCommandBuffers(VkDevice device, VkCommandPool pool, u
 #undef TEST_DESTROY
 #undef TEST_RESULT
 
+VkResult VKAPI_CALL record_vkAllocateMemory(VkDevice device, const VkMemoryAllocateInfo* info, const VkAllocationCallbacks* allocator,
+                                            VkDeviceMemory* memory)
+{
+    last_memory_type = info->memoryTypeIndex;
+    return test_vkAllocateMemory(device, info, allocator, memory);
+}
+
 VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDeviceCreateInfo* info,
                                        const VkAllocationCallbacks* allocator, VkDevice* device)
 {
@@ -293,8 +304,12 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
     enabled_barycentric = VK_FALSE;
     enabled_geometry_shader = VK_FALSE;
     enabled_barycentric_extension = false;
+    enabled_memory_budget_extension = false;
     for (uint32 index = 0; index < info->enabledExtensionCount; ++index)
+    {
         enabled_barycentric_extension |= !strcmp(info->ppEnabledExtensionNames[index], VK_KHR_FRAGMENT_SHADER_BARYCENTRIC_EXTENSION_NAME);
+        enabled_memory_budget_extension |= !strcmp(info->ppEnabledExtensionNames[index], VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    }
     for (const VkBaseInStructure* next = static_cast<const VkBaseInStructure*>(info->pNext); next; next = next->pNext)
     {
         if (next->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES)
@@ -335,7 +350,7 @@ VkResult VKAPI_CALL test_vkCreateDevice(VkPhysicalDevice physical, const VkDevic
 #define vkGetPhysicalDeviceSurfaceCapabilities2KHR test_vkGetPhysicalDeviceSurfaceCapabilities2KHR
 #define vkCreateDevice test_vkCreateDevice
 #define vkCreateBuffer test_vkCreateBuffer
-#define vkAllocateMemory test_vkAllocateMemory
+#define vkAllocateMemory record_vkAllocateMemory
 #define vkBindBufferMemory test_vkBindBufferMemory
 #define vkMapMemory test_vkMapMemory
 #define vkCreateSemaphore test_vkCreateSemaphore
@@ -552,6 +567,47 @@ void capability_failures() noexcept
     check(!init.device && init.error == gpu::Error::unsupported && reports == 1, "an old Vulkan API version rejects the device");
     check(strstr(diagnostic, "Vulkan 1.3.280 reported; Vulkan 1.4 is required."), "the version diagnostic includes the actual driver API version");
     advertised_api_version = 0;
+    unchanged(before);
+}
+
+void memory_budgets(gpu::Device* device) noexcept
+{
+    VkExtensionProperties extensions[gpu::max_device_extensions]{};
+    uint32 count = 0;
+    const bool offered = gpu::enumerate_device_extensions(device->physical_device, {extensions, gpu::max_device_extensions}, count) == gpu::Error::none &&
+        gpu::has_name({extensions, count}, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (!offered) printf("NOTE: the driver does not offer VK_EXT_memory_budget. Only the absent case runs.\n");
+    const NativeResources before = live;
+    for (uint32 mode = 0; mode < 2; ++mode)
+    {
+        hide_memory_budget = mode == 1;
+        const bool expected = offered && !hide_memory_budget;
+        arm(nullptr);
+        const gpu::DeviceInit init = gpu::create_device();
+        check(init.device && init.error == gpu::Error::none && reports == 0, "devices initialize with VK_EXT_memory_budget offered or hidden");
+        if (!init.device) continue;
+        check(enabled_memory_budget_extension == expected, "create_device enables VK_EXT_memory_budget exactly when the device offers it");
+        constexpr uint64 heap_size = 16ull << 20;
+        for (gpu::MemoryType memory : {gpu::MemoryType::cpu_visible, gpu::MemoryType::gpu_only, gpu::MemoryType::readback})
+        {
+            const gpu::MemoryBudget empty = gpu::get_memory_budget(init.device, memory);
+            last_memory_type = VK_MAX_MEMORY_TYPES;
+            const gpu::GpuHeap heap = gpu::create_gpu_heap(init.device, heap_size, memory);
+            check(heap.owner && last_memory_type < VK_MAX_MEMORY_TYPES, "the budget test heap allocates");
+            if (!heap.owner) continue;
+            const gpu::MemoryBudget used = gpu::get_memory_budget(init.device, memory);
+            check(empty.supported == expected && used.supported == expected, "the query reports whether VK_EXT_memory_budget is enabled");
+            check(used.heap_index == init.device->memory_properties.memoryTypes[last_memory_type].heapIndex,
+                "the query names the Vulkan heap that create_gpu_heap allocates the memory type from");
+            if (expected)
+                check(used.budget_bytes > 0 && used.usage_bytes >= empty.usage_bytes + heap_size, "the heap usage grows by the allocation, under a nonzero budget");
+            else
+                check(used.usage_bytes == 0 && used.budget_bytes == 0, "an absent extension reports zero usage and budget");
+            gpu::destroy_gpu_heap(heap);
+        }
+        gpu::destroy_device(init.device);
+    }
+    hide_memory_budget = false;
     unchanged(before);
 }
 
@@ -1042,6 +1098,7 @@ int main(int argc, char** argv)
     extension_failures(device);
     capability_failures();
     optional_capabilities(device);
+    memory_budgets(device);
     descriptor_layout_limits(device);
     const NativeResources before_device = live;
     arm("vkCreateDevice");

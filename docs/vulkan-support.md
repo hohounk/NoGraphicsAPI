@@ -28,6 +28,7 @@ conventional feature checked by device creation.
 | [`VK_KHR_device_address_commands`][address-commands] (optional) | Index, indirect, and copy commands consume GPU addresses directly. Otherwise addresses resolve to buffers and offsets. |
 | [`VK_KHR_unified_image_layouts`][unified-layouts] (optional) | Optimizes ordinary `GENERAL` image use; the public model is unchanged without it. |
 | [`VK_KHR_calibrated_timestamps`][calibrated-timestamps] (optional) | `calibrate_timestamps` pairs a GPU timestamp tick with the host clock. |
+| [`VK_EXT_memory_budget`][memory-budget] (optional) | `get_memory_budget` reports the usage and the budget of the heap behind a memory type. |
 | [`VK_EXT_mesh_shader`][mesh-shader] | Required task and mesh shader support for direct and indirect workgroup draws. |
 | [`VK_KHR_fragment_shader_barycentric`][fragment-barycentric] and `geometryShader` | Fragment shaders read `SV_Barycentrics` and `SV_PrimitiveID`. SPIR-V declares the `Geometry` capability for `SV_PrimitiveID`, so the device enables `geometryShader` without a geometry stage. |
 | Buffer device address | Gives GPU heaps 64-bit shader addresses for their lifetime and enables typed pointer fields in shared structures. |
@@ -75,6 +76,10 @@ Upload and descriptor heaps have no host-only fallback. Non-coherent mapped memo
 `create_gpu_heap()` returns one application-sized block. `cpu_visible`, `gpu_only`, and `readback`
 provide addressable data storage. Opaque texture and sampler descriptor heaps use separate creation APIs.
 `GpuCpuRange<T>::size` is always bytes, regardless of `T`, and a GPU-only heap has a null CPU pointer.
+
+`get_memory_budget(device, memory)` names the Vulkan heap that `create_gpu_heap` allocates a memory type from.
+With `VK_EXT_memory_budget`, it also returns `heapUsage` and `heapBudget` of that heap. Without the extension,
+`supported` is false and the usage and the budget are zero.
 
 When device-address commands are unavailable, index, indirect and copy operations resolve addresses through
 the same table used by Metal. Each command range must fit in one GPU heap; at most 64 GPU heaps may be live
@@ -380,6 +385,7 @@ of direct matches, Vulkan adaptations, and intentionally unsupported areas.
 [address-commands]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_device_address_commands.html
 [unified-layouts]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_unified_image_layouts.html
 [calibrated-timestamps]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_calibrated_timestamps.html
+[memory-budget]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_memory_budget.html
 [mesh-shader]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_mesh_shader.html
 [fragment-barycentric]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_fragment_shader_barycentric.html
 [swapchain-maintenance]: https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_swapchain_maintenance1.html
