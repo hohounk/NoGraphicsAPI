@@ -36,6 +36,7 @@ struct BackendData
     uint32 frames_in_flight = 0;
     uint32 srgb = 0;
     uint32 sampler = 0; // The sampler descriptor of the draws that follow: 0 linear, 1 nearest.
+    uint64 root_alignment = 0; // DeviceCaps::root_alignment of the device.
     bool reset = false; // Set by reset_render_state. RenderDrawData rebinds the render state and clears it.
 };
 
@@ -56,6 +57,21 @@ void release_texture(BackendData& data, ImTextureData* texture) noexcept
     data.slots[slot] = {};
     texture->SetTexID(ImTextureID_Invalid);
     texture->SetStatus(ImTextureStatus_Destroyed);
+}
+
+// byte_size rounded up to the 16-byte step of each bump allocation.
+uint64 bump_step(uint64 byte_size) noexcept
+{
+    return (byte_size + gpu::BumpAllocator::alignment - 1) & ~(gpu::BumpAllocator::alignment - 1);
+}
+
+// The upload rule of a texture update: one upload of UpdateRect, the bounding box, when the sum of the rect areas is at least half of
+// its area, and one upload per rect otherwise.
+bool uploads_update_rect(const ImTextureData& texture) noexcept
+{
+    uint64 rect_texels = 0;
+    for (const ImTextureRect& rect : texture.Updates) rect_texels += uint64(rect.w) * rect.h;
+    return rect_texels && uint64(texture.UpdateRect.w) * texture.UpdateRect.h <= 2 * rect_texels;
 }
 
 // Packs the rect as RGBA8 into bump storage and records its copy. Alpha8 texels become white with that alpha.
@@ -166,6 +182,7 @@ bool ImGui_ImplNoGraphicsAPI_Init(const ImGui_ImplNoGraphicsAPI_InitInfo* info)
         .max_textures = info->maxTextures,
         .frames_in_flight = info->framesInFlight,
         .srgb = gpu::get_texture_format_info(info->colorFormat).srgb,
+        .root_alignment = gpu::get_device_caps(info->device).root_alignment,
     };
 
     io.BackendRendererUserData = data;
@@ -223,6 +240,31 @@ void ImGui_ImplNoGraphicsAPI_RemoveTexture(ImTextureID id)
     data->slots[slot] = {};
 }
 
+uint64 ImGui_ImplNoGraphicsAPI_BumpBytes(const ImDrawData* draw_data)
+{
+    const BackendData* data = static_cast<const BackendData*>(ImGui::GetIO().BackendRendererUserData);
+    assert(data && draw_data && "call ImGui_ImplNoGraphicsAPI_Init first");
+    uint64 bytes = 0;
+    if (draw_data->Textures)
+        for (const ImTextureData* texture : *draw_data->Textures)
+        {
+            if (texture->Status == ImTextureStatus_WantCreate)
+                bytes += bump_step(uint64(texture->Width) * uint64(texture->Height) * 4);
+            else if (texture->Status == ImTextureStatus_WantUpdates && uploads_update_rect(*texture))
+                bytes += bump_step(uint64(texture->UpdateRect.w) * texture->UpdateRect.h * 4);
+            else if (texture->Status == ImTextureStatus_WantUpdates)
+                for (const ImTextureRect& rect : texture->Updates) bytes += bump_step(uint64(rect.w) * rect.h * 4);
+        }
+    if (draw_data->TotalVtxCount > 0)
+        bytes += bump_step(uint64(draw_data->TotalVtxCount) * sizeof(ImGuiNgaVertex)) + bump_step(uint64(draw_data->TotalIdxCount) * sizeof(ImDrawIdx));
+    // A root starts only at a command without a callback. Each root takes at most its padding to the root alignment and its 16-byte step.
+    const uint64 root_bytes = data->root_alignment - gpu::BumpAllocator::alignment + bump_step(sizeof(ImGuiNgaRoot));
+    for (const ImDrawList* list : draw_data->CmdLists)
+        for (const ImDrawCmd& command : list->CmdBuffer)
+            if (!command.UserCallback) bytes += root_bytes;
+    return bytes;
+}
+
 void ImGui_ImplNoGraphicsAPI_UpdateTextures(ImDrawData* draw_data, gpu::CommandBuffer* commands, gpu::BumpAllocator& bump)
 {
     BackendData* data = static_cast<BackendData*>(ImGui::GetIO().BackendRendererUserData);
@@ -260,10 +302,7 @@ void ImGui_ImplNoGraphicsAPI_UpdateTextures(ImDrawData* draw_data, gpu::CommandB
                                        gpu::Stage::transfer, gpu::Access::transfer_write);
             updated = true;
             gpu::Texture* destination = data->slots[uint32(texture->TexID)].texture;
-            // One upload of UpdateRect, the bounding box, replaces one per rect when the sum of the rect areas is at least half of its area.
-            uint64 rect_texels = 0;
-            for (const ImTextureRect& rect : texture->Updates) rect_texels += uint64(rect.w) * rect.h;
-            if (rect_texels && uint64(texture->UpdateRect.w) * texture->UpdateRect.h <= 2 * rect_texels)
+            if (uploads_update_rect(*texture))
                 upload_rect(commands, bump, destination, texture, texture->UpdateRect);
             else
                 for (const ImTextureRect& rect : texture->Updates) upload_rect(commands, bump, destination, texture, rect);

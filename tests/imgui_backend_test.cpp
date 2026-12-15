@@ -895,6 +895,84 @@ int test_dense_update(gpu::Device* device, const char*) noexcept
     return failures ? 1 : 0;
 }
 
+// Each frame records UpdateTextures and RenderDrawData with bumps of exactly ImGui_ImplNoGraphicsAPI_BumpBytes bytes, so a bound that is
+// too small fails a bump assert of the backend. Frame 0 creates the font atlas and two 64x64 textures, and frame 1 updates them, one
+// dense and one sparse. Neither frame draws, so its bound holds only staging bytes and has no root slack. Frames 2 and 3 draw eight
+// images that alternate between the two textures, so each opens a root, switch to nearest sampling before the fifth, and add a
+// callback-only background list. Frame 2 has no texture work and records RenderDrawData once for each start offset below the root
+// alignment, so its first root meets each padding. Each of those recordings takes its own part of the staging heap, because the GPU
+// reads all of them at submit. Frame 3 also updates a texture, so both calls share one bump and the roots follow the staging bytes.
+int test_bump_bytes(gpu::Device* device, const char*) noexcept
+{
+    Fixture fixture{};
+    RenderTarget target{};
+    if (!begin_case(device, fixture, target, gpu::Format::rgba8_unorm)) return check(false, "the fixture, the render target and the backend are created");
+    const uint64 root_alignment = gpu::get_device_caps(device).root_alignment;
+    int failures = 0;
+
+    ImTextureData textures[2];
+    for (ImTextureData& texture : textures)
+    {
+        texture.Create(ImTextureFormat_RGBA32, 64, 64);
+        ImGui::RegisterUserTexture(&texture);
+    }
+    const uint8 yellow[3] = {255, 255, 0};
+    const uint8 cyan[3] = {0, 255, 255};
+    for (uint32 frame = 0; frame < 4; ++frame)
+    {
+        new_frame();
+        // ImGui::NewFrame clears the Updates of a texture in ImTextureStatus_OK, so each request follows new_frame.
+        if (frame == 1)
+        {
+            request_painted_update(&textures[0], {{.x = 8, .y = 8, .w = 3, .h = 3}, {.x = 11, .y = 8, .w = 3, .h = 3}, {.x = 8, .y = 11, .w = 3, .h = 3},
+                                                  {.x = 11, .y = 11, .w = 3, .h = 3}}, yellow);
+            request_painted_update(&textures[1], {{.x = 0, .y = 0, .w = 3, .h = 3}, {.x = 61, .y = 61, .w = 3, .h = 3}}, cyan);
+        }
+        if (frame == 3) request_painted_update(&textures[0], {{.x = 20, .y = 20, .w = 3, .h = 3}}, cyan);
+        if (frame >= 2)
+        {
+            ImGui::GetBackgroundDrawList()->AddCallback(empty_callback, nullptr);
+            for (uint32 image = 0; image < 8; ++image)
+            {
+                if (image == 4) ImGui::GetForegroundDrawList()->AddCallback(ImGui::GetPlatformIO().DrawCallback_SetSamplerNearest, nullptr);
+                const ImVec2 corner(float(image % 4) * 64.0f, float(image / 4) * 64.0f);
+                ImGui::GetForegroundDrawList()->AddImage(textures[image % 2].GetTexRef(), corner, ImVec2(corner.x + 64.0f, corner.y + 64.0f));
+            }
+        }
+        ImGui::Render();
+        ImDrawData* draw_data = ImGui::GetDrawData();
+        const uint64 bytes = ImGui_ImplNoGraphicsAPI_BumpBytes(draw_data);
+        failures += check(bytes > 0, "BumpBytes counts the bytes of a frame with texture work or draws");
+        if (!bytes) break;
+        gpu::reset_command_pool(fixture.pool);
+        gpu::CommandBuffer* commands = gpu::begin_commands(fixture.pool);
+        gpu::BumpAllocator bump({.cpu = fixture.staging.range.cpu, .gpu = fixture.staging.range.gpu, .size = bytes}, root_alignment);
+        ImGui_ImplNoGraphicsAPI_UpdateTextures(draw_data, commands, bump);
+        const gpu::ColorAttachment color{.render_view = target.view, .load = gpu::LoadOp::clear, .clear = clear_color};
+        gpu::begin_render_pass(commands, {.colors = {&color, 1}});
+        if (frame == 2)
+        {
+            const uint64 part_bytes = (bytes + 2 * root_alignment - 1) & ~(root_alignment - 1);
+            for (uint64 offset = 0; offset < root_alignment; offset += gpu::BumpAllocator::alignment)
+            {
+                const uint64 start = (offset / gpu::BumpAllocator::alignment + 1) * part_bytes + offset;
+                gpu::BumpAllocator part({.cpu = fixture.staging.range.cpu + start, .gpu = fixture.staging.range.gpu + start, .size = bytes}, root_alignment);
+                ImGui_ImplNoGraphicsAPI_RenderDrawData(draw_data, commands, part);
+            }
+        }
+        else
+            ImGui_ImplNoGraphicsAPI_RenderDrawData(draw_data, commands, bump);
+        gpu::end_render_pass(commands);
+        submit_and_wait(fixture, commands);
+    }
+
+    ImGui_ImplNoGraphicsAPI_Shutdown();
+    for (ImTextureData& texture : textures) ImGui::UnregisterUserTexture(&texture);
+    destroy_render_target(target);
+    destroy_fixture(fixture);
+    return failures ? 1 : 0;
+}
+
 struct TestCase
 {
     const char* name;
@@ -914,6 +992,7 @@ const TestCase test_cases[] = {
     {.name = "sampler", .run = test_sampler},
     {.name = "user_texture", .run = test_user_texture},
     {.name = "dense_update", .run = test_dense_update},
+    {.name = "bump_bytes", .run = test_bump_bytes},
     {.name = "record_time", .run = test_record_time},
 };
 
