@@ -33,6 +33,7 @@ gains new commits only.
 | `surface-formats` | One query of the surface formats, so a short driver list does not fail the swapchain setup (nga-col.5) | Replay its commits onto `petafab`. |
 | `calibrated-timestamps` | `calibrate_timestamps`: paired GPU ticks and CPU nanoseconds through `VK_KHR_calibrated_timestamps` and Metal `sampleTimestamps` (nga-col.7) | Replay its commits onto `petafab`. |
 | `feature/nga-col.57-fragment-barycentric` | Required `VK_KHR_fragment_shader_barycentric`, `fragmentShaderBarycentric` and `geometryShader` (nga-col.57). Cut from `calibrated-timestamps`, because both topics change the size of `enabled_device_extensions`. | Replay its commits onto the replayed `calibrated-timestamps`. |
+| `feature/nga-col.70-memory-budget` | `get_memory_budget`: the Vulkan heap of a `MemoryType`, with its usage and budget through `VK_EXT_memory_budget` when the device offers it (nga-col.70). Cut from `feature/nga-col.57-fragment-barycentric`, because it also changes the size of `enabled_device_extensions`. | Replay its commits onto the replayed `feature/nga-col.57-fragment-barycentric`. |
 | `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only, and the SDL3 ImGui example on a `LinuxWindow` (nga-col.16) | Replay its commits onto `petafab`. |
 | `plans` | Orphan branch with the specs and plans of the fork topics, in the worktree `.worktrees/plans` (nga-col.23) | Does not move. Not a queue entry. Never merges into a topic or `integration`. |
 | `integration` | **Every consumer pins a commit SHA of this branch** | Rebuild from the new `petafab` by `--no-ff` merges of the queue, plus `CLAUDE.md` commits. The previous tip is tagged before the branch moves. |
@@ -163,13 +164,14 @@ it here.
    branch moves. The tag is what keeps already-published pins fetchable.
 3. Replay the queue onto the new `petafab`, in this order: `device-lost`,
    `validation-forwarding`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`,
-   `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `imgui-backend`. Replay code commits. Drop a commit whose tree change
+   `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `feature/nga-col.70-memory-budget`, `imgui-backend`.
+   Replay code commits. Drop a commit whose tree change
    cancels out, such as a `CLAUDE.md` edit on a topic that does not carry
    that file. Resolve conflicts by the adaptation rule above. Record each
    resolution and its reason in the commit or merge message.
 4. Replace `integration` with the new `petafab`. Merge the queue branches with
    `--no-ff` in the same order. Run the gate.
-   No topic holds the code of another, apart from the branch that is cut from
+   No topic holds the code of another, apart from a branch that is cut from
    a topic, so two topics can conflict only in the merge into `integration`.
    Before the merges, run `git merge-tree --write-tree --name-only <a> <b>` for
    each pair of topics: it exits 1 on a conflict and names the files. Resolve
