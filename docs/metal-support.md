@@ -138,6 +138,8 @@ inside-render markers have a [known driver limitation](repro-metal-render-timest
 `calibrate_timestamps(device)` samples the GPU clock and the CPU clock together through `sampleTimestamps:gpuTimestamp:`.
 The CPU value is the Metal CPU timestamp in nanoseconds. Apple does not name the clock behind it.
 
+`get_memory_budget` returns an empty result with `supported` false. Metal has no Vulkan heap index.
+
 ## References
 
 - [Metal 4 core API](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api)
