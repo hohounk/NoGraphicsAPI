@@ -896,14 +896,11 @@ int test_dense_update(gpu::Device* device, const char*) noexcept
 }
 
 // Each frame records UpdateTextures and RenderDrawData with bumps of exactly ImGui_ImplNoGraphicsAPI_BumpBytes bytes, so a bound that is
-// too small fails a bump assert of the backend. Frame 0 creates the font atlas and two 64x64 textures, and frame 1 updates them, one
-// dense and one sparse. The dense UpdateRect of 6x3 texels and the first sparse rect take 72 and 36 bytes, which are not multiples of the
-// 16-byte step. The last sparse rect takes exactly 16 bytes, so the bump keeps no slack after it. Neither frame draws, so its bound holds
-// only staging bytes and has no root slack. Frames 2 and 3 draw eight
-// images that alternate between the two textures, so each opens a root, switch to nearest sampling before the fifth, and add a
-// callback-only background list. Frame 2 has no texture work and records RenderDrawData once for each start offset below the root
-// alignment, so its first root meets each padding. Each of those recordings takes its own part of the staging heap, because the GPU
-// reads all of them at submit. Frame 3 also updates a texture, so both calls share one bump and the roots follow the staging bytes.
+// too small fails a bump assert of the backend. Frames 0 and 1 draw nothing, so their bounds have no root slack. In frame 1 the dense
+// UpdateRect and the first sparse rect take 72 and 36 bytes, which are not multiples of the 16-byte step, and the last rect takes exactly
+// 16 bytes, so no slack follows it. Each image of frames 2 and 3 opens a root. Frame 2 records RenderDrawData once for each start offset
+// below the root alignment, each in its own part of the staging heap, because the GPU reads all of them at submit. Frame 3 shares one
+// bump between both calls.
 int test_bump_bytes(gpu::Device* device, const char*) noexcept
 {
     Fixture fixture{};
