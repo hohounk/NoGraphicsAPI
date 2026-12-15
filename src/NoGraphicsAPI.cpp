@@ -759,6 +759,7 @@ struct Device
     uint64 max_timeline_value_difference = 0;
     uint64 texture_heap_alignment = 16;
     uint32 texture_memory_type = VK_MAX_MEMORY_TYPES;
+    bool memory_budget = false;
     detail::DeviceFunctions fn;
     detail::BufferAddressMap* buffer_map = nullptr;
     DeviceCaps caps;
@@ -919,7 +920,7 @@ struct Device
 namespace
 {
 
-VkMemoryRequirements buffer_memory_requirements(Device& device, VkBufferUsageFlags usage) noexcept
+VkMemoryRequirements buffer_memory_requirements(const Device& device, VkBufferUsageFlags usage) noexcept
 {
     const VkBufferCreateInfo buffer_info{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -938,6 +939,27 @@ VkMemoryRequirements buffer_memory_requirements(Device& device, VkBufferUsageFla
     };
     vkGetDeviceBufferMemoryRequirements(device.device, &requirements_info, &requirements);
     return requirements.memoryRequirements;
+}
+
+// create_gpu_heap and get_memory_budget select the memory type of a GpuHeap with these properties.
+bool gpu_heap_memory_properties(MemoryType memory, VkMemoryPropertyFlags& required, VkMemoryPropertyFlags& preferred, VkMemoryPropertyFlags& avoided) noexcept
+{
+    switch (memory)
+    {
+    case MemoryType::cpu_visible:
+        required = cpu_visible_memory_properties;
+        return true;
+    case MemoryType::gpu_only:
+        required = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        avoided = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+        return true;
+    case MemoryType::readback:
+        required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        preferred = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        return true;
+    }
+    assert(false && "invalid gpu::MemoryType");
+    return false;
 }
 
 bool supports_gpu_heap_memory(Device& device) noexcept
@@ -1326,23 +1348,7 @@ GpuHeap Device::allocate_gpu_heap(VkDeviceSize size, MemoryType memory) noexcept
     VkMemoryPropertyFlags required = 0;
     VkMemoryPropertyFlags preferred = 0;
     VkMemoryPropertyFlags avoided = 0;
-    switch (memory)
-    {
-    case MemoryType::cpu_visible:
-        required = cpu_visible_memory_properties;
-        break;
-    case MemoryType::gpu_only:
-        required = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-        avoided = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
-        break;
-    case MemoryType::readback:
-        required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        preferred = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
-        break;
-    default:
-        assert(false && "create_gpu_heap received an invalid memory type");
-        return {};
-    }
+    if (!gpu_heap_memory_properties(memory, required, preferred, avoided)) return {};
 
     GpuHeapOwner* heap = new GpuHeapOwner{.state = this};
     const VkBufferUsageFlags usage = descriptor_heap ? native_root_buffer_usage : universal_buffer_usage;
@@ -1607,6 +1613,7 @@ struct Candidate
     bool texture_compression_astc = false;
     bool texture_compression_etc2 = false;
     bool calibrated_timestamps = false;
+    bool memory_budget = false;
     bool storage_input_output16 = false;
     bool storage_push_constant16 = false;
     bool uniform_buffer16 = false;
@@ -1771,6 +1778,7 @@ Error inspect_candidate(VkPhysicalDevice physical_device, VkSurfaceKHR surface, 
     result.texture_compression_astc = features.core.features.textureCompressionASTC_LDR == VK_TRUE;
     result.texture_compression_etc2 = features.core.features.textureCompressionETC2 == VK_TRUE;
     result.calibrated_timestamps = has_name({extensions, extension_count}, VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME);
+    result.memory_budget = has_name({extensions, extension_count}, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     result.storage_input_output16 = features.vulkan11.storageInputOutput16 == VK_TRUE;
     result.storage_push_constant16 = features.vulkan11.storagePushConstant16 == VK_TRUE;
     result.uniform_buffer16 = native_heap && features.vulkan11.uniformAndStorageBuffer16BitAccess == VK_TRUE;
@@ -2192,6 +2200,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
     state->max_timeline_value_difference = selected.vulkan12_properties.maxTimelineSemaphoreValueDifference;
     state->heap_properties.pNext = nullptr;
     state->memory_properties = selected.memory_properties;
+    state->memory_budget = selected.memory_budget;
     for (uint32 value = 0; value < format_count; ++value)
     {
         state->format_features[value] = optimal_format_features(
@@ -2287,11 +2296,12 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         }
         calibrated_timestamps = device_domain && host_domain;
     }
-    const char* enabled_device_extensions[12]{};
+    const char* enabled_device_extensions[13]{};
     uint32 enabled_device_extension_count = 0;
     enabled_device_extensions[enabled_device_extension_count++] = state->descriptor_heap
         ? VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME : VK_EXT_DESCRIPTOR_BUFFER_EXTENSION_NAME;
     if (calibrated_timestamps) enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_CALIBRATED_TIMESTAMPS_EXTENSION_NAME;
+    if (selected.memory_budget) enabled_device_extensions[enabled_device_extension_count++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME;
     if (selected.address_commands) enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME;
     if (state->descriptor_heap) enabled_device_extensions[enabled_device_extension_count++] = VK_KHR_SHADER_UNTYPED_POINTERS_EXTENSION_NAME;
     if (selected.unified_image_layouts)
@@ -2552,6 +2562,25 @@ void destroy_gpu_heap(const GpuHeap& heap) noexcept
     vkDestroyBuffer(device, backing.buffer, nullptr);
     vkFreeMemory(device, backing.memory, nullptr);
     delete heap.owner;
+}
+
+MemoryBudget get_memory_budget(const Device* device, MemoryType memory) noexcept
+{
+    assert(device && "get_memory_budget called with a null device");
+    VkMemoryPropertyFlags required = 0;
+    VkMemoryPropertyFlags preferred = 0;
+    VkMemoryPropertyFlags avoided = 0;
+    if (!gpu_heap_memory_properties(memory, required, preferred, avoided)) return {};
+    const VkMemoryRequirements requirements =
+        buffer_memory_requirements(*device, device->descriptor_heap ? native_root_buffer_usage : universal_buffer_usage);
+    uint32 type = 0;
+    if (!device->find_memory_type(requirements.memoryTypeBits, required, preferred, requirements.size, type, avoided)) return {};
+    const uint32 heap = device->memory_properties.memoryTypes[type].heapIndex;
+    if (!device->memory_budget) return {.heap_index = heap};
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 properties{.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, .pNext = &budget};
+    vkGetPhysicalDeviceMemoryProperties2(device->physical_device, &properties);
+    return {.supported = true, .heap_index = heap, .usage_bytes = budget.heapUsage[heap], .budget_bytes = budget.heapBudget[heap]};
 }
 
 namespace
