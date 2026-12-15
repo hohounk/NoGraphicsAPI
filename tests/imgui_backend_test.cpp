@@ -897,7 +897,9 @@ int test_dense_update(gpu::Device* device, const char*) noexcept
 
 // Each frame records UpdateTextures and RenderDrawData with bumps of exactly ImGui_ImplNoGraphicsAPI_BumpBytes bytes, so a bound that is
 // too small fails a bump assert of the backend. Frame 0 creates the font atlas and two 64x64 textures, and frame 1 updates them, one
-// dense and one sparse. Neither frame draws, so its bound holds only staging bytes and has no root slack. Frames 2 and 3 draw eight
+// dense and one sparse. The dense UpdateRect of 6x3 texels and the first sparse rect take 72 and 36 bytes, which are not multiples of the
+// 16-byte step. The last sparse rect takes exactly 16 bytes, so the bump keeps no slack after it. Neither frame draws, so its bound holds
+// only staging bytes and has no root slack. Frames 2 and 3 draw eight
 // images that alternate between the two textures, so each opens a root, switch to nearest sampling before the fifth, and add a
 // callback-only background list. Frame 2 has no texture work and records RenderDrawData once for each start offset below the root
 // alignment, so its first root meets each padding. Each of those recordings takes its own part of the staging heap, because the GPU
@@ -924,9 +926,8 @@ int test_bump_bytes(gpu::Device* device, const char*) noexcept
         // ImGui::NewFrame clears the Updates of a texture in ImTextureStatus_OK, so each request follows new_frame.
         if (frame == 1)
         {
-            request_painted_update(&textures[0], {{.x = 8, .y = 8, .w = 3, .h = 3}, {.x = 11, .y = 8, .w = 3, .h = 3}, {.x = 8, .y = 11, .w = 3, .h = 3},
-                                                  {.x = 11, .y = 11, .w = 3, .h = 3}}, yellow);
-            request_painted_update(&textures[1], {{.x = 0, .y = 0, .w = 3, .h = 3}, {.x = 61, .y = 61, .w = 3, .h = 3}}, cyan);
+            request_painted_update(&textures[0], {{.x = 8, .y = 8, .w = 3, .h = 3}, {.x = 11, .y = 8, .w = 3, .h = 3}}, yellow);
+            request_painted_update(&textures[1], {{.x = 0, .y = 0, .w = 3, .h = 3}, {.x = 62, .y = 62, .w = 2, .h = 2}}, cyan);
         }
         if (frame == 3) request_painted_update(&textures[0], {{.x = 20, .y = 20, .w = 3, .h = 3}}, cyan);
         if (frame >= 2)
