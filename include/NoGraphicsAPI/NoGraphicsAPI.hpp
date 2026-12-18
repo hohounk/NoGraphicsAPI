@@ -18,6 +18,14 @@ struct uint32x3
     uint32 z = 0;
 };
 
+struct uint32x4
+{
+    uint32 x = 0;
+    uint32 y = 0;
+    uint32 z = 0;
+    uint32 w = 0;
+};
+
 struct Device;
 struct CommandPool;
 struct Texture;
@@ -689,7 +697,8 @@ struct ColorAttachment
     RenderView* render_view = nullptr;
     LoadOp load = LoadOp::load;
     StoreOp store = StoreOp::store;
-    ClearColor clear = {};
+    ClearColor clear = {}; // Used for float and normalized attachment formats.
+    uint32x4 clear_uint = {}; // Used for unsigned integer attachment formats.
 };
 
 struct DepthAttachment

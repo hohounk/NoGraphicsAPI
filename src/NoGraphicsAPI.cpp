@@ -292,6 +292,26 @@ constexpr bool compatible_view_formats(Format image_format, Format view_format) 
            (image_format == Format::bc7_srgb && view_format == Format::bc7_unorm);
 }
 
+constexpr bool is_uint_format(Format format) noexcept
+{
+    switch (format)
+    {
+    case Format::r8_uint:
+    case Format::rg8_uint:
+    case Format::rgba8_uint:
+    case Format::bgra8_uint:
+    case Format::r16_uint:
+    case Format::rg16_uint:
+    case Format::rgba16_uint:
+    case Format::r32_uint:
+    case Format::rg32_uint:
+    case Format::rgba32_uint:
+        return true;
+    default:
+        return false;
+    }
+}
+
 bool has_depth_aspect(Format format) noexcept
 {
     return get_texture_format_info(format).depth;
@@ -1423,6 +1443,7 @@ struct RenderView
     VkImageView view = VK_NULL_HANDLE;
     uint32 width = 0;
     uint32 height = 0;
+    Format format = Format::undefined;
     bool swapchain_view = false;
 };
 
@@ -2869,6 +2890,7 @@ Error recreate_swapchain(Swapchain& swapchain) noexcept
             .view = views[index],
             .width = extent.width,
             .height = extent.height,
+            .format = swapchain.format,
             .swapchain_view = true,
         };
     }
@@ -3235,10 +3257,12 @@ RenderView* create_render_view(Texture* texture, const RenderViewDesc& desc) noe
     uint32 height = texture->height >> desc.mip_level;
     if (width == 0) width = 1;
     if (height == 0) height = 1;
+    const Format format = desc.format == Format::undefined ? texture->format : desc.format;
     RenderView* result = new RenderView{
         .state = texture->state,
         .width = width,
         .height = height,
+        .format = format,
     };
     const VkImageViewUsageCreateInfo view_usage{
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,
@@ -3250,7 +3274,7 @@ RenderView* create_render_view(Texture* texture, const RenderViewDesc& desc) noe
         .pNext = &view_usage,
         .image = texture->image,
         .viewType = VK_IMAGE_VIEW_TYPE_2D,
-        .format = to_vk(desc.format == Format::undefined ? texture->format : desc.format),
+        .format = to_vk(format),
         .subresourceRange = {
             .aspectMask = image_aspects(texture->format),
             .baseMipLevel = desc.mip_level,
@@ -4464,17 +4488,22 @@ void begin_render_pass(CommandBuffer* commands, const RenderingDesc& desc, Rende
     {
         const ColorAttachment& attachment = desc.colors.data[index];
         assert(attachment.render_view);
+        VkClearColorValue clear_color{};
+        if (is_uint_format(attachment.render_view->format))
+        {
+            clear_color = {.uint32 = {attachment.clear_uint.x, attachment.clear_uint.y, attachment.clear_uint.z, attachment.clear_uint.w}};
+        }
+        else
+        {
+            clear_color = {.float32 = {attachment.clear.x, attachment.clear.y, attachment.clear.z, attachment.clear.w}};
+        }
         color_attachments[index] = {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
             .imageView = attachment.render_view->view,
             .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
             .loadOp = static_cast<VkAttachmentLoadOp>(attachment.load),
             .storeOp = static_cast<VkAttachmentStoreOp>(attachment.store),
-            .clearValue = {
-                .color = {
-                    .float32 = {attachment.clear.x, attachment.clear.y, attachment.clear.z, attachment.clear.w},
-                },
-            },
+            .clearValue = {.color = clear_color},
         };
     }
 

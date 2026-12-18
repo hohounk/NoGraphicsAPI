@@ -106,6 +106,26 @@ MTLPixelFormat pixel_format(Format format)
     return MTLPixelFormatInvalid;
 }
 
+constexpr bool is_uint_format(Format format) noexcept
+{
+    switch (format)
+    {
+    case Format::r8_uint:
+    case Format::rg8_uint:
+    case Format::rgba8_uint:
+    case Format::bgra8_uint:
+    case Format::r16_uint:
+    case Format::rg16_uint:
+    case Format::rgba16_uint:
+    case Format::r32_uint:
+    case Format::rg32_uint:
+    case Format::rgba32_uint:
+        return true;
+    default:
+        return false;
+    }
+}
+
 MTLTextureType texture_type(TextureType type)
 {
     switch (type)
@@ -187,6 +207,7 @@ struct RenderView
     id<MTLTexture> texture = nil;
     uint32 mip = 0;
     uint32 slice = 0;
+    Format format = Format::undefined;
 };
 
 struct TextureDescriptorHeap
@@ -325,6 +346,7 @@ struct Device
     id<MTLEvent> presentation_ready = nil;
     id<MTLEvent> presentation_done = nil;
     CAMetalLayer* layer = nil;
+    Format swapchain_format = Format::bgra8_unorm;
     bool display_sync = true;
     double present_interval = 0.0;
     bool display_link_drawable = false;
@@ -719,6 +741,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         if (desc.window)
         {
             device->layer = [(CAMetalLayer*)desc.window retain];
+            device->swapchain_format = swapchain_format;
             device->display_sync = desc.vsync;
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
@@ -819,6 +842,7 @@ Error set_swapchain_format(Device* device, Format format, ColorSpace color_space
         if (device->layer.pixelFormat == pixel_format(format)
             && bool(device->layer.wantsExtendedDynamicRangeContent) == (color_space == ColorSpace::extended_srgb_linear)) return Error::none;
         configure_presentation(device->layer, format, color_space);
+        device->swapchain_format = format;
         return Error::none;
     }
 }
@@ -1042,10 +1066,11 @@ RenderView* create_render_view(Texture* texture, const RenderViewDesc& desc) noe
 {
     @autoreleasepool
     {
-        id<MTLTexture> view = desc.format == Format::undefined || desc.format == texture->desc.format
-            ? [texture->texture retain] : [texture->texture newTextureViewWithPixelFormat:pixel_format(desc.format)];
+        const Format format = desc.format == Format::undefined ? texture->desc.format : desc.format;
+        id<MTLTexture> view = format == texture->desc.format
+            ? [texture->texture retain] : [texture->texture newTextureViewWithPixelFormat:pixel_format(format)];
         if (!view) return nullptr;
-        return new RenderView{.texture = view, .mip = desc.mip_level, .slice = desc.slice};
+        return new RenderView{.texture = view, .mip = desc.mip_level, .slice = desc.slice, .format = format};
     }
 }
 
@@ -1510,7 +1535,7 @@ SwapchainFrame acquire(CommandBuffer* commands) noexcept
         if (!device->drawable) return {};
         device->acquired = commands;
         commands->acquired = true;
-        device->drawable_view = {.texture = device->drawable.texture};
+        device->drawable_view = {.texture = device->drawable.texture, .format = device->swapchain_format};
         return {.render_view = &device->drawable_view,
                 .extent = {.x = static_cast<uint32>(device->drawable.texture.width), .y = static_cast<uint32>(device->drawable.texture.height)}};
     }
@@ -1526,7 +1551,7 @@ SwapchainFrame acquire_metal_drawable(CommandBuffer* commands, void* drawable) n
         device->display_link_drawable = true;
         device->acquired = commands;
         commands->acquired = true;
-        device->drawable_view = {.texture = device->drawable.texture};
+        device->drawable_view = {.texture = device->drawable.texture, .format = device->swapchain_format};
         return {.render_view = &device->drawable_view,
             .extent = {.x = static_cast<uint32>(device->drawable.texture.width), .y = static_cast<uint32>(device->drawable.texture.height)}};
     }
@@ -1838,7 +1863,9 @@ void begin_render_pass(CommandBuffer* commands, const RenderingDesc& desc, Rende
             {
                 const ColorAttachment& color = desc.colors.data[i];
                 render_attachment(pass.colorAttachments[i], color.render_view, color.load, color.store);
-                pass.colorAttachments[i].clearColor = MTLClearColorMake(color.clear.x, color.clear.y, color.clear.z, color.clear.w);
+                pass.colorAttachments[i].clearColor = color.render_view && is_uint_format(color.render_view->format)
+                    ? MTLClearColorMake(double(color.clear_uint.x), double(color.clear_uint.y), double(color.clear_uint.z), double(color.clear_uint.w))
+                    : MTLClearColorMake(color.clear.x, color.clear.y, color.clear.z, color.clear.w);
                 if (!area) area = color.render_view;
             }
             else pass.colorAttachments[i].texture = nil;
