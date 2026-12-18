@@ -25,6 +25,8 @@ gains new commits only.
 | `petafab` | Mirror of `upstream/petafab`, at `ee7545d` or newer: Linux presents through upstream's `LinuxWindow`. Base of the queue. | Fast-forward only. No fork commits. |
 | `device-lost` | Lost-device reports from submit, the waits and the present fences, with the window test `test_device_lost_present` | Replay its commits onto `petafab`. |
 | `validation-forwarding` | `DeviceDesc::validation`, and validation messages forwarded to the error callback | Replay its commits onto `petafab`. |
+| `feature/nga-col.72-structured-errors` | `ErrorCategory`, `ErrorReport`, `set_error_report_callback`, and process-wide fallback `set_default_error_report_callback` (nga-col.72). Cut from `validation-forwarding`, because both topics touch `debug_callback`. | Replay its commits onto the replayed `validation-forwarding`. |
+| `feature/nga-col.73-uint-clear-color` | `uint32x4` and `ColorAttachment::clear_uint` for unsigned integer color attachments (nga-col.73) | Replay its commits onto `petafab`. |
 | `linux-wsi` | The nga-col.50 fix in the swapchain code, and the zero-extent window test `test_zero_extent` on `LinuxWindow` (nga-col.28) | Replay its commits onto `petafab`. |
 | `pr/16-device-diagnostics` | Upstream PR #16, frozen at `a48f70e` | Does not move. Not a queue entry. Moves only when the owner takes a newer PR head. |
 | `pr/16-fixes` | The PR #16 carry and the local fixes to it, with the window test `test_swapchain_maintenance_ext` | Replay the PR's code commits and the local fixes onto `petafab`. The frozen branch is not an ancestor of the result. |
@@ -163,7 +165,7 @@ it here.
 2. Tag the current `integration` tip as `pins/integration-<sha>` before the
    branch moves. The tag is what keeps already-published pins fetchable.
 3. Replay the queue onto the new `petafab`, in this order: `device-lost`,
-   `validation-forwarding`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`,
+   `validation-forwarding`, `feature/nga-col.72-structured-errors`, `feature/nga-col.73-uint-clear-color`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`,
    `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `feature/nga-col.70-memory-budget`, `imgui-backend`.
    Replay code commits. Drop a commit whose tree change
    cancels out, such as a `CLAUDE.md` edit on a topic that does not carry
