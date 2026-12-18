@@ -235,6 +235,13 @@ add_test(NAME test_texture_alias COMMAND test_texture_alias)
 set_tests_properties(test_texture_alias PROPERTIES
     SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
 
+add_executable(test_uint_clear_color uint_clear_color_test.cpp)
+NoGraphicsAPI_disable_exceptions(test_uint_clear_color)
+target_link_libraries(test_uint_clear_color PRIVATE NoGraphicsAPI::NoGraphicsAPI)
+add_test(NAME test_uint_clear_color COMMAND test_uint_clear_color)
+set_tests_properties(test_uint_clear_color PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error;NoGraphicsAPI validation:")
+
 add_executable(test_texture_views texture_views_test.cpp)
 NoGraphicsAPI_disable_exceptions(test_texture_views)
 target_link_libraries(test_texture_views PRIVATE NoGraphicsAPI::NoGraphicsAPI)
