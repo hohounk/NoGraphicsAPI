@@ -22,6 +22,8 @@ namespace gpu
 namespace
 {
 thread_local ErrorCallback error_callback = nullptr;
+thread_local ErrorReportCallback error_report_callback = nullptr;
+ErrorReportCallback default_error_report_callback = nullptr;
 
 constexpr MTLRenderStages render_stages = MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageObject | MTLRenderStageMesh;
 constexpr MTLStages compute_stages = MTLStageDispatch | MTLStageBlit;
@@ -142,14 +144,45 @@ MTLTextureDescriptor* texture_descriptor(const TextureDesc& desc)
     return result;
 }
 
-void report_error(const char* operation, NSError* error)
+ErrorReportCallback load_default_error_report_callback() noexcept
+{
+    return __atomic_load_n(&default_error_report_callback, __ATOMIC_ACQUIRE);
+}
+
+void store_default_error_report_callback(ErrorReportCallback callback) noexcept
+{
+    __atomic_store_n(&default_error_report_callback, callback, __ATOMIC_RELEASE);
+}
+
+bool has_error_callback() noexcept
+{
+    return error_report_callback || error_callback || load_default_error_report_callback();
+}
+
+void emit_error_report(const char* message, Error error, ErrorCategory category, bool fatal) noexcept
+{
+    if (error_report_callback)
+    {
+        error_report_callback({.message = message, .error = error, .category = category, .fatal = fatal});
+        return;
+    }
+    if (error_callback)
+    {
+        error_callback(message, fatal);
+        return;
+    }
+    if (const ErrorReportCallback fallback = load_default_error_report_callback())
+        fallback({.message = message, .error = error, .category = category, .fatal = fatal});
+}
+
+void report_error(const char* operation, NSError* error, Error code = Error::driver_error)
 {
     fprintf(stderr, "NoGraphicsAPI Metal: %s: %s\n", operation, error ? error.localizedDescription.UTF8String : "creation failed");
-    if (error_callback)
+    if (has_error_callback())
     {
         char message[1024];
         snprintf(message, sizeof(message), "Metal %s: %s", operation, error ? error.localizedDescription.UTF8String : "creation failed");
-        error_callback(message, false);
+        emit_error_report(message, code, ErrorCategory::api, false);
     }
 }
 
@@ -159,6 +192,16 @@ MTLSize metal_size(uint32x3 size) { return MTLSizeMake(size.x, size.y, size.z); 
 void set_error_callback(ErrorCallback callback) noexcept
 {
     error_callback = callback;
+}
+
+void set_error_report_callback(ErrorReportCallback callback) noexcept
+{
+    error_report_callback = callback;
+}
+
+void set_default_error_report_callback(ErrorReportCallback callback) noexcept
+{
+    store_default_error_report_callback(callback);
 }
 
 struct GpuHeapOwner
@@ -631,7 +674,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
     const Format swapchain_format = desc.swapchain_format == Format::undefined ? Format::bgra8_unorm : desc.swapchain_format;
     if (!presentation_format_supported(swapchain_format, desc.swapchain_color_space))
     {
-        report_error("unsupported swapchain color space", nil);
+        report_error("unsupported swapchain color space", nil, Error::unsupported);
         return {.error = Error::unsupported};
     }
     @autoreleasepool
@@ -643,7 +686,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         device->metal = MTLCreateSystemDefaultDevice();
         if (!device->metal || ![device->metal supportsFamily:MTLGPUFamilyApple7] || ![device->metal supportsFamily:MTLGPUFamilyMetal4])
         {
-            report_error("Apple7 and Metal4 GPU support is required", nil);
+            report_error("Apple7 and Metal4 GPU support is required", nil, Error::unsupported);
             destroy_device(device);
             return {.error = Error::unsupported};
         }
@@ -994,7 +1037,7 @@ SizeAlign get_texture_size_align(Device* device, const TextureDesc& desc) noexce
     {
         if (!supports_texture_format(device, desc.format, desc.usage))
         {
-            report_error("unsupported texture format or usage", nil);
+            report_error("unsupported texture format or usage", nil, Error::unsupported);
             return {};
         }
         MTLTextureDescriptor* descriptor = texture_descriptor(desc);

@@ -44,7 +44,8 @@ semaphore per swapchain image and a presentation-queue wait at swapchain replace
 Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
 
 `DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
-also reaches the error callback as a nonfatal report.
+also reaches the error callback as a nonfatal report; `set_error_report_callback` and the process-wide fallback
+`set_default_error_report_callback` deliver structured `ErrorReport` records carrying `ErrorCategory` and `Error`.
 
 `DeviceCaps::storage_input_output16` and `storage_push_constant16` reflect the advertised Vulkan features
 and are enabled only when supported. Neither is required to create a device. The former permits 16-bit

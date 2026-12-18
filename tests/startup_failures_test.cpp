@@ -7,6 +7,8 @@
 #define NOMINMAX
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <windows.h>
+#else
+#include <pthread.h>
 #endif
 #include <vulkan/vulkan.h>
 #include <stdio.h>
@@ -691,6 +693,288 @@ void pipeline_failures(gpu::Device* device) noexcept
     unchanged(before);
 }
 
+struct CapturedReport
+{
+    uint32 count = 0;
+    gpu::Error error = gpu::Error::none;
+    gpu::ErrorCategory category = gpu::ErrorCategory::api;
+    bool fatal = false;
+    char message[2048]{};
+
+    void reset() noexcept
+    {
+        count = 0;
+        error = gpu::Error::none;
+        category = gpu::ErrorCategory::api;
+        fatal = false;
+        message[0] = '\0';
+    }
+
+    void record(const gpu::ErrorReport& report) noexcept
+    {
+        ++count;
+        error = report.error;
+        category = report.category;
+        fatal = report.fatal;
+        snprintf(message, sizeof(message), "%s", report.message ? report.message : "");
+    }
+};
+
+CapturedReport structured_report{};
+CapturedReport default_report{};
+CapturedReport worker_report{};
+
+void receive_structured_report(const gpu::ErrorReport& report) noexcept { structured_report.record(report); }
+void receive_default_report(const gpu::ErrorReport& report) noexcept { default_report.record(report); }
+void receive_worker_report(const gpu::ErrorReport& report) noexcept { worker_report.record(report); }
+
+struct StructuredWorkerArgs
+{
+    bool override_callback = false;
+    bool ok = false;
+#if !defined(NDEBUG)
+    VkInstance instance = VK_NULL_HANDLE;
+    PFN_vkSubmitDebugUtilsMessageEXT submit_message = nullptr;
+#endif
+};
+
+#if defined(_WIN32)
+DWORD WINAPI structured_error_worker(void* argument) noexcept
+#else
+void* structured_error_worker(void* argument) noexcept
+#endif
+{
+    StructuredWorkerArgs* args = static_cast<StructuredWorkerArgs*>(argument);
+    if (args->override_callback) gpu::set_error_report_callback(receive_worker_report);
+#if !defined(NDEBUG)
+    if (args->submit_message && args->instance)
+    {
+        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+        args->submit_message(args->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+        args->ok = true;
+    }
+    else
+#endif
+    {
+        failure_operation = "vkCreateInstance";
+        failure_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+        failure_skip = 0;
+        const gpu::DeviceInit init = gpu::create_device();
+        args->ok = !init.device && init.error == gpu::Error::out_of_memory && !failure_operation;
+    }
+    if (args->override_callback) gpu::set_error_report_callback(nullptr);
+    return 0;
+}
+
+bool run_structured_worker(StructuredWorkerArgs& args) noexcept
+{
+#if defined(_WIN32)
+    HANDLE worker = CreateThread(nullptr, 0, structured_error_worker, &args, 0, nullptr);
+    if (!worker) return false;
+    WaitForSingleObject(worker, INFINITE);
+    CloseHandle(worker);
+    return true;
+#else
+    pthread_t worker{};
+    if (pthread_create(&worker, nullptr, structured_error_worker, &args) != 0) return false;
+    pthread_join(worker, nullptr);
+    return true;
+#endif
+}
+
+void receive_fatal_structured_report(const gpu::ErrorReport& report) noexcept
+{
+    if (report.fatal && report.category == gpu::ErrorCategory::api && report.error == gpu::Error::device_lost &&
+        report.message && report.message[0] != '\0')
+    {
+        printf("PASS: fatal device_lost delivered as structured ErrorReport\n");
+        fflush(stdout);
+        _Exit(0);
+    }
+    fprintf(stderr, "FAIL: unexpected fatal structured report (category=%u error=%u fatal=%d message=%s)\n",
+        uint32(report.category), uint32(report.error), int(report.fatal), report.message ? report.message : "<null>");
+    fflush(stderr);
+    _Exit(1);
+}
+
+int structured_errors_fatal_case() noexcept
+{
+    gpu::set_error_callback(nullptr);
+    gpu::set_default_error_report_callback(nullptr);
+    gpu::set_error_report_callback(receive_fatal_structured_report);
+    gpu::require_vk(VK_ERROR_DEVICE_LOST, "vkQueueSubmit2");
+    fprintf(stderr, "FAIL: require_vk returned after VK_ERROR_DEVICE_LOST\n");
+    return 1;
+}
+
+int structured_errors_case() noexcept
+{
+    gpu::set_error_callback(nullptr);
+    gpu::set_default_error_report_callback(nullptr);
+    gpu::set_error_report_callback(receive_structured_report);
+
+    structured_report.reset();
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    gpu::DeviceInit init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::out_of_memory, "structured OOM failure returns out_of_memory");
+    check(structured_report.count == 1 && structured_report.category == gpu::ErrorCategory::api &&
+        structured_report.error == gpu::Error::out_of_memory && !structured_report.fatal && structured_report.message[0] != '\0',
+        "structured callback classifies vkCreateInstance OOM without prose parsing");
+
+    structured_report.reset();
+    arm("vkCreateDevice", VK_ERROR_DEVICE_LOST);
+    init = gpu::create_device();
+    if (init.error == gpu::Error::unsupported)
+    {
+        gpu::set_error_report_callback(nullptr);
+        printf("SKIP: required Vulkan device features are unavailable.\n");
+        return 77;
+    }
+    check(!init.device && init.error == gpu::Error::device_lost, "structured device_lost failure returns device_lost");
+    check(structured_report.count == 1 && structured_report.category == gpu::ErrorCategory::api &&
+        structured_report.error == gpu::Error::device_lost && !structured_report.fatal,
+        "structured callback classifies VK_ERROR_DEVICE_LOST");
+
+    structured_report.reset();
+    hide_required_features = true;
+    arm(nullptr);
+    init = gpu::create_device();
+    hide_required_features = false;
+    check(!init.device && init.error == gpu::Error::unsupported, "capability failure returns unsupported");
+    check(structured_report.count == 1 && structured_report.category == gpu::ErrorCategory::api &&
+        structured_report.error == gpu::Error::unsupported && !structured_report.fatal && structured_report.message[0] != '\0',
+        "structured callback classifies capability failure as unsupported");
+
+    structured_report.reset();
+    arm(nullptr);
+    init = gpu::create_device();
+    if (init.error == gpu::Error::unsupported)
+    {
+        gpu::set_error_report_callback(nullptr);
+        printf("SKIP: required Vulkan device features are unavailable.\n");
+        return 77;
+    }
+    if (!init.device)
+    {
+        gpu::set_error_report_callback(nullptr);
+        return 1;
+    }
+    gpu::Device* device = init.device;
+
+    const uint32 invalid_shader[4]{0x12345678u, 0, 0, 0};
+    structured_report.reset();
+    check(!gpu::create_compute_pso(device, {.code = {invalid_shader, sizeof(invalid_shader)}, .entry_point = "main"}),
+        "invalid shader package returns null PSO");
+    check(structured_report.count == 1 && structured_report.category == gpu::ErrorCategory::api &&
+        structured_report.error == gpu::Error::driver_error && !structured_report.fatal,
+        "invalid shader package reports driver_error");
+
+#if !defined(NDEBUG)
+    PFN_vkSubmitDebugUtilsMessageEXT submit_message = nullptr;
+    if (device->debug_messenger)
+    {
+        submit_message = gpu::load_instance_proc<PFN_vkSubmitDebugUtilsMessageEXT>(device->instance, "vkSubmitDebugUtilsMessageEXT");
+        check(submit_message != nullptr, "vkSubmitDebugUtilsMessageEXT is available for structured validation");
+        if (submit_message)
+        {
+            const VkDebugUtilsMessengerCallbackDataEXT info{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "info probe"};
+            const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+            structured_report.reset();
+            submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &info);
+            check(structured_report.count == 0, "info validation messages are not forwarded to structured callback");
+            submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+            check(structured_report.count == 1 && structured_report.category == gpu::ErrorCategory::validation &&
+                structured_report.error == gpu::Error::none && !structured_report.fatal && !strcmp(structured_report.message, "warning probe"),
+                "structured validation callback receives raw message with ErrorCategory::validation");
+        }
+    }
+#endif
+
+    // Process-wide default fallback and cross-thread delivery.
+    gpu::set_error_report_callback(nullptr);
+    gpu::set_error_callback(nullptr);
+    gpu::set_default_error_report_callback(receive_default_report);
+
+    default_report.reset();
+    StructuredWorkerArgs fallback_api_worker{};
+    check(run_structured_worker(fallback_api_worker) && fallback_api_worker.ok, "worker API failure completes cleanly");
+    check(default_report.count == 1 && default_report.category == gpu::ErrorCategory::api &&
+        default_report.error == gpu::Error::out_of_memory && !default_report.fatal,
+        "worker without thread-local callback delivers API failure through default fallback");
+
+#if !defined(NDEBUG)
+    if (submit_message)
+    {
+        default_report.reset();
+        StructuredWorkerArgs fallback_validation_worker{.instance = device->instance, .submit_message = submit_message};
+        check(run_structured_worker(fallback_validation_worker) && fallback_validation_worker.ok, "worker validation probe completes cleanly");
+        check(default_report.count == 1 && default_report.category == gpu::ErrorCategory::validation &&
+            default_report.error == gpu::Error::none && !default_report.fatal && !strcmp(default_report.message, "warning probe"),
+            "worker without thread-local callback delivers validation message through default fallback");
+    }
+#endif
+
+    default_report.reset();
+    worker_report.reset();
+    StructuredWorkerArgs override_worker{.override_callback = true};
+    check(run_structured_worker(override_worker) && override_worker.ok, "worker override API failure completes cleanly");
+    check(worker_report.count == 1 && worker_report.category == gpu::ErrorCategory::api &&
+        worker_report.error == gpu::Error::out_of_memory && default_report.count == 0,
+        "worker thread-local structured callback overrides default fallback on that thread only");
+
+    default_report.reset();
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    init = gpu::create_device();
+    check(!init.device && init.error == gpu::Error::out_of_memory && default_report.count == 1 &&
+        default_report.category == gpu::ErrorCategory::api && default_report.error == gpu::Error::out_of_memory,
+        "main thread still uses default fallback after worker override");
+
+    // Thread-local legacy callback overrides default fallback and preserves the validation prefix.
+    gpu::set_error_callback(receive_error);
+    default_report.reset();
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    init = gpu::create_device();
+    check(!init.device && reports == 1 && default_report.count == 0,
+        "thread-local legacy callback overrides default fallback for API errors");
+#if !defined(NDEBUG)
+    if (submit_message)
+    {
+        const VkDebugUtilsMessengerCallbackDataEXT warning{.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CALLBACK_DATA_EXT, .pMessage = "warning probe"};
+        default_report.reset();
+        arm(nullptr);
+        submit_message(device->instance, VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT, &warning);
+        check(reports == 1 && !reported_fatal && !strcmp(diagnostic, "NoGraphicsAPI validation: warning probe") && default_report.count == 0,
+            "thread-local legacy callback overrides default fallback and keeps validation prefix");
+    }
+#endif
+
+    // Thread-local structured callback takes precedence over both legacy and default fallback.
+    gpu::set_error_report_callback(receive_structured_report);
+    structured_report.reset();
+    default_report.reset();
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    init = gpu::create_device();
+    check(!init.device && structured_report.count == 1 && structured_report.error == gpu::Error::out_of_memory &&
+        reports == 0 && default_report.count == 0,
+        "thread-local structured callback takes precedence over legacy and default callbacks");
+
+    // Clearing all callbacks silences diagnostics.
+    gpu::set_error_report_callback(nullptr);
+    gpu::set_error_callback(nullptr);
+    gpu::set_default_error_report_callback(nullptr);
+    structured_report.reset();
+    default_report.reset();
+    arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
+    init = gpu::create_device();
+    check(!init.device && !failure_operation && structured_report.count == 0 && reports == 0 && default_report.count == 0,
+        "clearing all error callbacks silences diagnostics");
+
+    gpu::wait_idle(device);
+    gpu::destroy_device(device);
+    printf("Structured errors: %u failures\n", failures);
+    return failures ? 1 : 0;
+}
+
 void validation_disabled() noexcept
 {
     const NativeResources before = live;
@@ -823,6 +1107,8 @@ int main(int argc, char** argv)
 {
     gpu::set_error_callback(receive_error);
     if (argc == 2 && !strcmp(argv[1], "--validation-forwarding")) return validation_forwarding_case();
+    if (argc == 2 && !strcmp(argv[1], "--structured-errors")) return structured_errors_case();
+    if (argc == 2 && !strcmp(argv[1], "--structured-errors-fatal")) return structured_errors_fatal_case();
     arm("vkCreateInstance", VK_ERROR_OUT_OF_HOST_MEMORY);
     gpu::DeviceInit init = gpu::create_device();
     check(!init.device && init.error == gpu::Error::out_of_memory, "instance allocation failure returns an error instead of terminating");

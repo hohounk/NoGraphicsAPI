@@ -45,6 +45,27 @@ using ErrorCallback = void (*)(const char* message, bool fatal) noexcept;
 // The thread-local callback defaults to nullptr. Fatal execution errors still abort after the callback returns.
 void set_error_callback(ErrorCallback callback) noexcept;
 
+enum class ErrorCategory : uint8
+{
+    api,
+    validation,
+};
+
+struct ErrorReport
+{
+    const char* message = nullptr;
+    Error error = Error::none;
+    ErrorCategory category = ErrorCategory::api;
+    bool fatal = false;
+};
+
+using ErrorReportCallback = void (*)(const ErrorReport& report) noexcept;
+
+// Thread-local structured diagnostics; takes precedence over set_error_callback and the default fallback on this thread.
+void set_error_report_callback(ErrorReportCallback callback) noexcept;
+// Process-wide fallback when the calling thread has no thread-local error callback installed.
+void set_default_error_report_callback(ErrorReportCallback callback) noexcept;
+
 enum class MemoryType : uint8
 {
     cpu_visible,

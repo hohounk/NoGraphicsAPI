@@ -503,11 +503,15 @@ if(NOT APPLE)
     NoGraphicsAPI_disable_exceptions(test_startup_failures)
     target_compile_features(test_startup_failures PRIVATE cxx_std_20)
     target_include_directories(test_startup_failures PRIVATE ${PROJECT_SOURCE_DIR}/include)
-    target_link_libraries(test_startup_failures PRIVATE Vulkan::Vulkan NoGraphicsAPIUtility::uploads NoGraphicsAPIUtility::textures)
+    target_link_libraries(test_startup_failures PRIVATE Vulkan::Vulkan NoGraphicsAPIUtility::uploads NoGraphicsAPIUtility::textures Threads::Threads)
     target_compile_definitions(test_startup_failures PRIVATE
         NOGRAPHICSAPI_FAILURE_COMPUTE="${queue_family_spv}"
         NOGRAPHICSAPI_FAILURE_VERTEX="${continuation_vertex_spv}"
         NOGRAPHICSAPI_FAILURE_FRAGMENT="${continuation_fragment_spv}")
+    add_test(NAME test_startup_failures_structured_errors COMMAND test_startup_failures --structured-errors)
+    set_tests_properties(test_startup_failures_structured_errors PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error")
+    add_test(NAME test_startup_failures_structured_errors_fatal COMMAND test_startup_failures --structured-errors-fatal)
+    set_tests_properties(test_startup_failures_structured_errors_fatal PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error")
     # The forwarded probe message prints the "NoGraphicsAPI validation:" prefix on purpose.
     add_test(NAME test_startup_failures_validation_forwarding COMMAND test_startup_failures --validation-forwarding)
     set_tests_properties(test_startup_failures_validation_forwarding PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60 FAIL_REGULAR_EXPRESSION "Validation Error")
