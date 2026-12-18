@@ -163,6 +163,20 @@ static_assert(static_cast<uint8>(gpu::Error::none) == 0 &&
               static_cast<uint8>(gpu::Error::device_lost) == 2 &&
               static_cast<uint8>(gpu::Error::driver_error) == 3 &&
               static_cast<uint8>(gpu::Error::out_of_memory) == 4);
+static_assert(gpu::detail::is_same_v<__underlying_type(gpu::ErrorCategory), uint8>);
+static_assert(static_cast<uint8>(gpu::ErrorCategory::api) == 0 &&
+              static_cast<uint8>(gpu::ErrorCategory::validation) == 1);
+static_assert(plain_api_data<gpu::ErrorReport>);
+constexpr gpu::ErrorReport default_error_report{};
+static_assert(default_error_report.message == nullptr &&
+              default_error_report.error == gpu::Error::none &&
+              default_error_report.category == gpu::ErrorCategory::api &&
+              !default_error_report.fatal);
+using SetErrorCallbackFunction = void (*)(gpu::ErrorCallback) noexcept;
+using SetErrorReportCallbackFunction = void (*)(gpu::ErrorReportCallback) noexcept;
+static_assert(gpu::detail::is_same_v<decltype(&gpu::set_error_callback), SetErrorCallbackFunction>);
+static_assert(gpu::detail::is_same_v<decltype(&gpu::set_error_report_callback), SetErrorReportCallbackFunction>);
+static_assert(gpu::detail::is_same_v<decltype(&gpu::set_default_error_report_callback), SetErrorReportCallbackFunction>);
 static_assert(static_cast<uint32>(gpu::TextureUsage::sampled | gpu::TextureUsage::storage) == 3);
 static_assert(static_cast<uint64>(gpu::Stage::vertex | gpu::Stage::fragment) == 68);
 static_assert(static_cast<uint64>(gpu::Stage::task) == (1ull << 3u));
