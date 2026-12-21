@@ -1,3 +1,5 @@
+include(${PROJECT_SOURCE_DIR}/cmake/NoGraphicsAPI_slang_flags.cmake)
+
 function(NoGraphicsAPI_add_example target)
     add_executable(${target} ${ARGN})
     foreach(source IN LISTS ARGN)
@@ -31,6 +33,9 @@ if(WIN32)
     target_compile_definitions(NoGraphicsAPI_example_support PRIVATE _CRT_SECURE_NO_WARNINGS)
 endif()
 
+if(NOGRAPHICSAPI_BUILD_IMGUI_BACKEND AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(imgui)
+endif()
 add_subdirectory(triangle)
 add_subdirectory(cube)
 add_subdirectory(deferred_renderer)

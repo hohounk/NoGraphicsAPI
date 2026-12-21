@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check every GPU_ROOT field against C++, Slang SPIR-V reflection and native Metal layout (macOS)."""
+"""Check every GPU_ROOT field against C++, Slang SPIR-V reflection and native Metal layout (macOS); --skip-metal checks C++ and SPIR-V only."""
 
 import argparse
 import concurrent.futures
@@ -7,6 +7,11 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
+
+# No __pycache__ in the source tree.
+sys.dont_write_bytecode = True
+from write_imgui_spirv import FLAGS, read_flags  # noqa: E402
 
 
 def run(command):
@@ -47,8 +52,12 @@ def main():
     parser.add_argument("--slang", required=True, type=Path)
     parser.add_argument("--cxx", default="clang++")
     parser.add_argument("--output", required=True, type=Path, help="Scratch directory for probes and layout report")
+    parser.add_argument("--skip-metal", action="store_true", help="Check C++ and SPIR-V only; skip the Metal output and xcrun")
     parser.add_argument("--jobs", default=8, type=int)
     args = parser.parse_args()
+    if not args.slang.exists():
+        print(f"slangc not found: {args.slang}")
+        sys.exit(77)
     args.output.mkdir(parents=True, exist_ok=True)
     roots = set()
     declarations = {}
@@ -74,6 +83,7 @@ def main():
                 yield from visit(typename, member + ("[0]." if array else "."))
 
     layouts = {root: {} for root in roots}
+    flags = read_flags(FLAGS)
 
     def check(root):
         source = ["#include <stdio.h>", "#include <stddef.h>", f'#include "{declarations[root][0]}"', "int main() {"]
@@ -94,11 +104,9 @@ def main():
                          f'[[vk::binding(0)]] ConstantBuffer<{root}> root : register(b0);\n'
                          f'[[vk::binding(3)]] RWStructuredBuffer<{root}> result : register(u3);\n'
                          '[numthreads(1, 1, 1)] void computeMain() { result[0] = root; }\n')
-        common = [args.slang.resolve(), probe, *includes, "-entry", "computeMain", "-stage", "compute",
-                  "-fvk-use-c-layout", "-matrix-layout-row-major"]
+        common = [args.slang.resolve(), probe, *includes, "-entry", "computeMain", "-stage", "compute", *flags["common"]]
         reflection = probe.with_suffix(".json")
-        run(common + ["-target", "spirv", "-profile", "spirv_1_5", "-reflection-json", reflection,
-                      "-o", probe.with_suffix(".spv")])
+        run(common + [*flags["spirv"], "-reflection-json", reflection, "-o", probe.with_suffix(".spv")])
         parameters = json.loads(reflection.read_text())["parameters"]
         reflected = next(parameter for parameter in parameters if parameter["name"] == "root")["type"]["elementType"]
 
@@ -117,6 +125,8 @@ def main():
                     check_spirv(child, member + ".", expected[0])
 
         check_spirv(reflected)
+        if args.skip_metal:
+            return root
         metal = probe.with_suffix(".metal")
         run(common + ["-target", "metal", "-DNOGRAPHICSAPI_METAL", "-o", metal])
         text = metal.read_text()
@@ -152,7 +162,7 @@ def main():
         for root in executor.map(check, roots):
             print(f"Checked {root}: {len(paths[root])} fields/array strides", flush=True)
     (args.output / "layouts.json").write_text(json.dumps(layouts, indent=2) + "\n")
-    print(f"Validated {len(roots)} roots and {sum(map(len, paths.values()))} fields/array strides against C++, SPIR-V and Metal.")
+    print(f"Validated {len(roots)} roots and {sum(map(len, paths.values()))} fields/array strides against C++, SPIR-V" + ("." if args.skip_metal else " and Metal."))
 
 
 if __name__ == "__main__":
