@@ -41,7 +41,10 @@ Windowed devices use `VK_KHR_surface_maintenance1` and [`VK_KHR_swapchain_mainte
 when available, with the original EXT variants also accepted. Swapchain maintenance supplies a completion
 fence for each presentation. Drivers without maintenance use core presentation with one render-finished
 semaphore per swapchain image and a presentation-queue wait at swapchain replacement and shutdown.
-Debug builds enable `VK_EXT_debug_utils` and the Khronos validation layer when available.
+Every build enables `VK_EXT_debug_utils` when the instance offers it. `set_debug_name` and the
+`begin_debug_label`/`end_debug_label` pair use it, so frame captures of release builds show object
+names and command regions. Without the extension these calls do nothing. Debug builds also enable
+the Khronos validation layer and a debug messenger when available.
 
 `DeviceDesc::validation = false` enables neither the layer nor its messenger. Each validation warning or error
 also reaches the error callback as a nonfatal report; `set_error_report_callback` and the process-wide fallback
