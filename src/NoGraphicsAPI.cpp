@@ -43,6 +43,8 @@ namespace
 {
 
 thread_local ErrorCallback error_callback = nullptr;
+thread_local ErrorReportCallback error_report_callback = nullptr;
+ErrorReportCallback default_error_report_callback = nullptr;
 
 constexpr uint32 max_device_extensions = 512;
 constexpr uint32 max_instance_extensions = 256;
@@ -65,9 +67,69 @@ enum class DescriptorHeapType : uint8
     sampler,
 };
 
+ErrorReportCallback load_default_error_report_callback() noexcept
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    const ErrorReportCallback result = *reinterpret_cast<const volatile ErrorReportCallback*>(&default_error_report_callback);
+    _ReadWriteBarrier();
+    return result;
+#else
+    return __atomic_load_n(&default_error_report_callback, __ATOMIC_ACQUIRE);
+#endif
+}
+
+void store_default_error_report_callback(ErrorReportCallback callback) noexcept
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    _ReadWriteBarrier();
+    *reinterpret_cast<volatile ErrorReportCallback*>(&default_error_report_callback) = callback;
+#else
+    __atomic_store_n(&default_error_report_callback, callback, __ATOMIC_RELEASE);
+#endif
+}
+
+bool has_error_callback() noexcept
+{
+    return error_report_callback || error_callback || load_default_error_report_callback();
+}
+
+void emit_error_report(const char* message, Error error, ErrorCategory category, bool fatal) noexcept
+{
+    if (error_report_callback)
+    {
+        error_report_callback({.message = message, .error = error, .category = category, .fatal = fatal});
+        return;
+    }
+    if (error_callback)
+    {
+        error_callback(message, fatal);
+        return;
+    }
+    if (const ErrorReportCallback fallback = load_default_error_report_callback())
+        fallback({.message = message, .error = error, .category = category, .fatal = fatal});
+}
+
+[[nodiscard]] Error classify_vk_result(VkResult result) noexcept
+{
+    switch (result)
+    {
+    case VK_SUCCESS: return Error::none;
+    case VK_ERROR_OUT_OF_HOST_MEMORY:
+    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+    case VK_ERROR_TOO_MANY_OBJECTS: return Error::out_of_memory;
+    case VK_ERROR_DEVICE_LOST: return Error::device_lost;
+    case VK_ERROR_LAYER_NOT_PRESENT:
+    case VK_ERROR_EXTENSION_NOT_PRESENT:
+    case VK_ERROR_FEATURE_NOT_PRESENT:
+    case VK_ERROR_INCOMPATIBLE_DRIVER:
+    case VK_ERROR_FORMAT_NOT_SUPPORTED: return Error::unsupported;
+    default: return Error::driver_error;
+    }
+}
+
 void report_vk_failure(VkResult result, const char* operation, bool fatal, uint64 byte_count = 0) noexcept
 {
-    if (!error_callback) return;
+    if (!has_error_callback()) return;
     const char* reason = "graphics driver error";
     switch (result)
     {
@@ -92,7 +154,7 @@ void report_vk_failure(VkResult result, const char* operation, bool fatal, uint6
             operation, reason, int(result), double(byte_count) / (1024.0 * 1024.0));
     else
         snprintf(message, sizeof(message), "%s failed: %s (Vulkan result %d).", operation, reason, int(result));
-    error_callback(message, fatal);
+    emit_error_report(message, classify_vk_result(result), ErrorCategory::api, fatal);
 }
 
 [[noreturn]] void abort_vk_failure(VkResult result, const char* operation, uint64 byte_count = 0) noexcept
@@ -105,20 +167,7 @@ void report_vk_failure(VkResult result, const char* operation, bool fatal, uint6
 [[nodiscard]] Error error_from_vk(VkResult result, const char* operation, uint64 byte_count = 0) noexcept
 {
     if (result != VK_SUCCESS) report_vk_failure(result, operation, false, byte_count);
-    switch (result)
-    {
-    case VK_SUCCESS: return Error::none;
-    case VK_ERROR_OUT_OF_HOST_MEMORY:
-    case VK_ERROR_OUT_OF_DEVICE_MEMORY:
-    case VK_ERROR_TOO_MANY_OBJECTS: return Error::out_of_memory;
-    case VK_ERROR_DEVICE_LOST: return Error::device_lost;
-    case VK_ERROR_LAYER_NOT_PRESENT:
-    case VK_ERROR_EXTENSION_NOT_PRESENT:
-    case VK_ERROR_FEATURE_NOT_PRESENT:
-    case VK_ERROR_INCOMPATIBLE_DRIVER:
-    case VK_ERROR_FORMAT_NOT_SUPPORTED: return Error::unsupported;
-    default: return Error::driver_error;
-    }
+    return classify_vk_result(result);
 }
 
 void require_vk(VkResult result, const char* operation, uint64 byte_count = 0) noexcept
@@ -137,11 +186,11 @@ void require_error(Error error, const char* operation) noexcept
 {
     if (error != Error::none)
     {
-        if (error_callback)
+        if (has_error_callback())
         {
             char message[256];
             snprintf(message, sizeof(message), "%s failed (graphics error %u).", operation, uint32(error));
-            error_callback(message, true);
+            emit_error_report(message, error, ErrorCategory::api, true);
         }
         assert(false && "unexpected graphics API failure");
         abort();
@@ -207,11 +256,19 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
         fputs("NoGraphicsAPI validation: ", stderr);
         fputs(callback_data->pMessage, stderr);
         fputc('\n', stderr);
-        if (error_callback)
+        if (error_report_callback)
+        {
+            error_report_callback({.message = callback_data->pMessage, .error = Error::none, .category = ErrorCategory::validation, .fatal = false});
+        }
+        else if (error_callback)
         {
             char message[2048];
             snprintf(message, sizeof(message), "NoGraphicsAPI validation: %s", callback_data->pMessage);
             error_callback(message, false);
+        }
+        else if (const ErrorReportCallback fallback = load_default_error_report_callback())
+        {
+            fallback({.message = callback_data->pMessage, .error = Error::none, .category = ErrorCategory::validation, .fatal = false});
         }
     }
     return VK_FALSE;
@@ -862,13 +919,13 @@ struct Device
             requirements.size, memory_type, avoided);
         if (!has_memory_type)
         {
-            if (error_callback)
+            if (has_error_callback())
             {
                 char message[256];
                 snprintf(message, sizeof(message), "No compatible %s GPU memory heap can hold %.2f MiB.",
                     (required & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) ? "CPU-visible" : "device-local",
                     double(requirements.size) / (1024.0 * 1024.0));
-                error_callback(message, false);
+                emit_error_report(message, Error::out_of_memory, ErrorCategory::api, false);
             }
             vkDestroyBuffer(device, result.buffer, nullptr);
             return false;
@@ -1945,8 +2002,8 @@ Error enumerate_physical_devices(VkInstance instance, Span<VkPhysicalDevice> val
 
 DeviceInit fail_device_creation(Device* device, Error error, const char* message = nullptr) noexcept
 {
-    if (error_callback && (message || error == Error::unsupported))
-        error_callback(message ? message : "Required Vulkan device, memory, or display capabilities are unavailable.", false);
+    if (has_error_callback() && (message || error == Error::unsupported))
+        emit_error_report(message ? message : "Required Vulkan device, memory, or display capabilities are unavailable.", error, ErrorCategory::api, false);
     delete device;
     return {
         .error = error,
@@ -1973,6 +2030,16 @@ void set_error_callback(ErrorCallback callback) noexcept
     error_callback = callback;
 }
 
+void set_error_report_callback(ErrorReportCallback callback) noexcept
+{
+    error_report_callback = callback;
+}
+
+void set_default_error_report_callback(ErrorReportCallback callback) noexcept
+{
+    store_default_error_report_callback(callback);
+}
+
 DeviceInit create_device(const DeviceDesc& desc) noexcept
 {
     assert(desc.desired_queue_count != 0 && "create_device requires at least one queue");
@@ -1997,7 +2064,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         return { .error = error };
     if (loader_version < VK_API_VERSION_1_4)
     {
-        if (error_callback) error_callback("Vulkan 1.4 or newer is required. Update the graphics driver.", false);
+        emit_error_report("Vulkan 1.4 or newer is required. Update the graphics driver.", Error::unsupported, ErrorCategory::api, false);
         return { .error = Error::unsupported };
     }
 
@@ -2175,7 +2242,7 @@ DeviceInit create_device(const DeviceDesc& desc) noexcept
         error = inspect_candidate(physical_device, state->surface, khr_surface_maintenance1, ext_surface_maintenance1, desc, candidate);
         if (error == Error::unsupported)
         {
-            if (error_callback)
+            if (has_error_callback())
             {
                 VkPhysicalDeviceProperties properties{};
                 vkGetPhysicalDeviceProperties(physical_device, &properties);
@@ -2765,7 +2832,7 @@ Error recreate_swapchain(Swapchain& swapchain) noexcept
     const VkCompositeAlphaFlagBitsKHR composite_alpha = choose_composite_alpha(capabilities.supportedCompositeAlpha);
     if (!composite_alpha)
     {
-        if (error_callback) error_callback("The display surface exposes no supported composite alpha mode.", false);
+        emit_error_report("The display surface exposes no supported composite alpha mode.", Error::unsupported, ErrorCategory::api, false);
         return Error::unsupported;
     }
     const VkSwapchainKHR old_handle = swapchain.handle;
@@ -2967,7 +3034,7 @@ uint32x2 get_drawable_extent(Device* device) noexcept
     const VkExtent2D extent = drawable_extent(*device, capabilities);
     if (extent.width == UINT_MAX || extent.height == UINT_MAX)
     {
-        if (error_callback) error_callback("The display surface does not provide a fixed drawable extent.", false);
+        emit_error_report("The display surface does not provide a fixed drawable extent.", Error::unsupported, ErrorCategory::api, false);
         return {};
     }
 
@@ -3182,7 +3249,7 @@ SizeAlign get_texture_size_align(Device* device, const TextureDesc& desc) noexce
     prepare_texture(*device, desc, texture);
     if (!supports_image_create_info(*device, texture.image_info))
     {
-        if (error_callback) error_callback("The GPU cannot create the requested texture format, usage, or extent.", false);
+        emit_error_report("The GPU cannot create the requested texture format, usage, or extent.", Error::unsupported, ErrorCategory::api, false);
         return {};
     }
     const VkMemoryRequirements requirements = image_memory_requirements(*device, texture.image_info);
@@ -3363,7 +3430,7 @@ TextureDescriptorHeap* create_texture_descriptor_heap(Device* device, uint32 cap
         if (capacity > device->descriptor_counts[0] || capacity > device->descriptor_counts[1] ||
             size > device->descriptor_properties.maxResourceDescriptorBufferRange)
         {
-            if (error_callback) error_callback("Texture descriptor capacity exceeds the device's descriptor buffer limits.", false);
+            emit_error_report("Texture descriptor capacity exceeds the device's descriptor buffer limits.", Error::unsupported, ErrorCategory::api, false);
             return nullptr;
         }
     }
@@ -3400,7 +3467,7 @@ SamplerDescriptorHeap* create_sampler_descriptor_heap(Device* device, uint32 cap
     const VkDeviceSize size = uint64(capacity) * device->heap_properties.samplerDescriptorSize + device->descriptor_offsets[2];
     if (!device->descriptor_heap && (capacity > device->descriptor_counts[2] || size > device->descriptor_properties.maxSamplerDescriptorBufferRange))
     {
-        if (error_callback) error_callback("Sampler descriptor capacity exceeds the device's descriptor buffer limits.", false);
+        emit_error_report("Sampler descriptor capacity exceeds the device's descriptor buffer limits.", Error::unsupported, ErrorCategory::api, false);
         return nullptr;
     }
     SamplerDescriptorHeap* heap = new SamplerDescriptorHeap{
@@ -3604,11 +3671,15 @@ ByteSpan shader_code(Device* device, const ShaderStage& stage) noexcept
     if (stage.code.data && stage.code.size >= sizeof(magic)) memcpy(&magic, stage.code.data, sizeof(magic));
     if (magic == 0x07230203u && device->descriptor_heap) return stage.code;
     const ByteSpan code = detail::shader_package_code(stage.code, !device->descriptor_heap);
-    if (!code.size && error_callback)
-        error_callback(!device->descriptor_heap && (magic == 0x07230203u || detail::shader_package_code(stage.code, false).size)
+    if (!code.size)
+    {
+        const bool fallback_missing = !device->descriptor_heap && (magic == 0x07230203u || detail::shader_package_code(stage.code, false).size);
+        emit_error_report(fallback_missing
             ? "This device requires descriptor-buffer shaders. Rebuild with NoGraphicsAPI_compile_slang(DESCRIPTOR_BUFFER_FALLBACK) "
               "or compile_shader.py --descriptor-buffer-fallback."
-            : "Invalid NoGraphicsAPI shader package. Rebuild the shader with the matching NoGraphicsAPI tools.", false);
+            : "Invalid NoGraphicsAPI shader package. Rebuild the shader with the matching NoGraphicsAPI tools.",
+            fallback_missing ? Error::unsupported : Error::driver_error, ErrorCategory::api, false);
+    }
     return code;
 }
 
