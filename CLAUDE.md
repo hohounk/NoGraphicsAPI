@@ -11,34 +11,34 @@ The upstream coding rules apply to every change here:
 
 `main` is a fast-forward mirror of `upstream/main`, and `petafab` one of
 `upstream/petafab`. Each row of the table below that the replay order of
-"Upstream sync" step 3 names is a patch queue on `petafab`, or on the topic
-that its row names. `pr/16-device-diagnostics`, `plans` and `integration` are
+"Upstream sync" step 3 names is a patch queue on `main`, or on the topic
+that its row names. `petafab`, `pr/16-device-diagnostics`, `plans` and `integration` are
 not queue entries. A branch with no row is not part of the fork: a scratch or
 spike branch, or a topic that left the queue and that the owner has not
 deleted yet. Its tag `pre-wsi-sync/<topic>` keeps its old tip. An upstream sync
-replays that queue onto the new `petafab` and rebuilds `integration` from the result. Between syncs, a topic
+replays that queue onto the new `main` and rebuilds `integration` from the result. Between syncs, a topic
 gains new commits only.
 
 | Branch | Role | On an upstream sync |
 |---|---|---|
-| `main` | Mirror of `upstream/main` | Fast-forward only. No fork commits. |
-| `petafab` | Mirror of `upstream/petafab`, at `ee7545d` or newer: Linux presents through upstream's `LinuxWindow`. Base of the queue. | Fast-forward only. No fork commits. |
-| `device-lost` | Lost-device reports from submit, the waits and the present fences, with the window test `test_device_lost_present` | Replay its commits onto `petafab`. |
-| `validation-forwarding` | `DeviceDesc::validation`, and validation messages forwarded to the error callback | Replay its commits onto `petafab`. |
+| `main` | Mirror of `upstream/main`, at `6f5f336` or newer: it holds all of `upstream/petafab`, and Linux presents through upstream's `LinuxWindow`. Base of the queue. | Fast-forward only. No fork commits. |
+| `petafab` | Mirror of `upstream/petafab`. Not the base and not a queue entry, see the end of "Upstream sync". | Fast-forward only. No fork commits. |
+| `device-lost` | Lost-device reports from submit, the waits and the present fences, with the window test `test_device_lost_present` | Replay its commits onto `main`. |
+| `validation-forwarding` | `DeviceDesc::validation`, and validation messages forwarded to the error callback | Replay its commits onto `main`. |
 | `feature/nga-col.72-structured-errors` | `ErrorCategory`, `ErrorReport`, `set_error_report_callback`, and process-wide fallback `set_default_error_report_callback` (nga-col.72). Cut from `validation-forwarding`, because both topics touch `debug_callback`. | Replay its commits onto the replayed `validation-forwarding`. |
-| `feature/nga-col.73-uint-clear-color` | `uint32x4` and `ColorAttachment::clear_uint` for unsigned integer color attachments (nga-col.73) | Replay its commits onto `petafab`. |
-| `linux-wsi` | The nga-col.50 fix in the swapchain code, and the zero-extent window test `test_zero_extent` on `LinuxWindow` (nga-col.28) | Replay its commits onto `petafab`. |
+| `feature/nga-col.73-uint-clear-color` | `uint32x4` and `ColorAttachment::clear_uint` for unsigned integer color attachments (nga-col.73) | Replay its commits onto `main`. |
+| `linux-wsi` | The nga-col.50 fix in the swapchain code, and the zero-extent window test `test_zero_extent` on `LinuxWindow` (nga-col.28) | Replay its commits onto `main`. |
 | `pr/16-device-diagnostics` | Upstream PR #16, frozen at `a48f70e` | Does not move. Not a queue entry. Moves only when the owner takes a newer PR head. |
-| `pr/16-fixes` | The PR #16 carry and the local fixes to it, with the window test `test_swapchain_maintenance_ext` | Replay the PR's code commits and the local fixes onto `petafab`. The frozen branch is not an ancestor of the result. |
-| `clang-warnings` | Fixes for clang warnings on upstream lines under the gate flags (nga-col.2, nga-col.3) | Replay its commits onto `petafab`. Drop a commit that upstream has fixed in the meantime. |
-| `debug-utils` | Object names and command labels through `VK_EXT_debug_utils`, in every build (nga-col.6, nga-col.8) | Replay its commits onto `petafab`. |
-| `surface-formats` | One query of the surface formats, so a short driver list does not fail the swapchain setup (nga-col.5) | Replay its commits onto `petafab`. |
-| `calibrated-timestamps` | `calibrate_timestamps`: paired GPU ticks and CPU nanoseconds through `VK_KHR_calibrated_timestamps` and Metal `sampleTimestamps` (nga-col.7) | Replay its commits onto `petafab`. |
+| `pr/16-fixes` | The PR #16 carry and the local fixes to it, with the window test `test_swapchain_maintenance_ext` | Replay the PR's code commits and the local fixes onto `main`. The frozen branch is not an ancestor of the result. |
+| `clang-warnings` | Fixes for clang warnings on upstream lines under the gate flags (nga-col.2, nga-col.3) | Replay its commits onto `main`. Drop a commit that upstream has fixed in the meantime. |
+| `debug-utils` | Object names and command labels through `VK_EXT_debug_utils`, in every build (nga-col.6, nga-col.8) | Replay its commits onto `main`. |
+| `surface-formats` | One query of the surface formats, so a short driver list does not fail the swapchain setup (nga-col.5) | Replay its commits onto `main`. |
+| `calibrated-timestamps` | `calibrate_timestamps`: paired GPU ticks and CPU nanoseconds through `VK_KHR_calibrated_timestamps` and Metal `sampleTimestamps` (nga-col.7) | Replay its commits onto `main`. |
 | `feature/nga-col.57-fragment-barycentric` | Required `VK_KHR_fragment_shader_barycentric`, `fragmentShaderBarycentric` and `geometryShader` (nga-col.57). Cut from `calibrated-timestamps`, because both topics change the size of `enabled_device_extensions`. | Replay its commits onto the replayed `calibrated-timestamps`. |
 | `feature/nga-col.70-memory-budget` | `get_memory_budget`: the Vulkan heap of a `MemoryType`, with its usage and budget through `VK_EXT_memory_budget` when the device offers it (nga-col.70). Cut from `feature/nga-col.57-fragment-barycentric`, because it also changes the size of `enabled_device_extensions`. | Replay its commits onto the replayed `feature/nga-col.57-fragment-barycentric`. |
-| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only, and the SDL3 ImGui example on a `LinuxWindow` (nga-col.16) | Replay its commits onto `petafab`. |
+| `imgui-backend` | Dear ImGui renderer backend `NoGraphicsAPI::ImGuiBackend` behind `NOGRAPHICSAPI_BUILD_IMGUI_BACKEND`, Vulkan only, and the SDL3 ImGui example on a `LinuxWindow` (nga-col.16) | Replay its commits onto `main`. |
 | `plans` | Orphan branch with the specs and plans of the fork topics, in the worktree `.worktrees/plans` (nga-col.23) | Does not move. Not a queue entry. Never merges into a topic or `integration`. |
-| `integration` | **Every consumer pins a commit SHA of this branch** | Rebuild from the new `petafab` by `--no-ff` merges of the queue, plus `CLAUDE.md` commits. The previous tip is tagged before the branch moves. |
+| `integration` | **Every consumer pins a commit SHA of this branch** | Rebuild from the new `main` by `--no-ff` merges of the queue, plus `CLAUDE.md` commits. The previous tip is tagged before the branch moves. |
 
 ## Rules
 
@@ -56,20 +56,20 @@ gains new commits only.
   `integration` directly. Check: this command prints nothing.
 
   ```bash
-  git log --first-parent --no-merges petafab..integration -- . ':!CLAUDE.md'
+  git log --first-parent --no-merges main..integration -- . ':!CLAUDE.md'
   ```
 
   If it prints a commit, do not push. See "When a check fails".
 
 - When a replay conflicts, keep upstream's API and edit the patch to match.
-  Do not put back an API, a field, or a signature that the new `petafab` removed.
-  Before the rebuilt `integration` is committed, `git diff petafab integration`
+  Do not put back an API, a field, or a signature that the new `main` removed.
+  Before the rebuilt `integration` is committed, `git diff main integration`
   is the whole fork and must not contain such an API.
 - The unversioned hook `.git/hooks/pre-commit` rejects a commit with staged
   conflict markers. It covers every worktree. Do not bypass it with
   `--no-verify`. If the hook is missing, restore it from the notes of bead
   torus-fqx.5.11 in torus-engine.
-- A new topic starts from `petafab`, gets its own branch, and joins the queue.
+- A new topic starts from `main`, gets its own branch, and joins the queue.
   A topic that fixes code that only another topic holds starts from that
   topic, as `pr/16-fixes` does.
 - Write a spec or plan for a topic on the branch `plans`, in
@@ -160,18 +160,18 @@ it here.
 ## Upstream sync
 
 1. `git fetch upstream`, then fast-forward `main` to `upstream/main` and
-   `petafab` to `upstream/petafab`. If `petafab` does not fast-forward,
+   `petafab` to `upstream/petafab`. If a branch does not fast-forward,
    upstream rewrote it: stop and ask the owner.
 2. Tag the current `integration` tip as `pins/integration-<sha>` before the
    branch moves. The tag is what keeps already-published pins fetchable.
-3. Replay the queue onto the new `petafab`, in this order: `device-lost`,
+3. Replay the queue onto the new `main`, in this order: `device-lost`,
    `validation-forwarding`, `feature/nga-col.72-structured-errors`, `feature/nga-col.73-uint-clear-color`, `linux-wsi`, `pr/16-fixes`, `clang-warnings`, `debug-utils`, `surface-formats`,
    `calibrated-timestamps`, `feature/nga-col.57-fragment-barycentric`, `feature/nga-col.70-memory-budget`, `imgui-backend`.
    Replay code commits. Drop a commit whose tree change
    cancels out, such as a `CLAUDE.md` edit on a topic that does not carry
    that file. Resolve conflicts by the adaptation rule above. Record each
    resolution and its reason in the commit or merge message.
-4. Replace `integration` with the new `petafab`. Merge the queue branches with
+4. Replace `integration` with the new `main`. Merge the queue branches with
    `--no-ff` in the same order. Run the gate.
    No topic holds the code of another, apart from a branch that is cut from
    a topic, so two topics can conflict only in the merge into `integration`.
@@ -188,8 +188,8 @@ it here.
    there (nga-col.33).
    This clone has `rerere.enabled`, and `gc.rerereResolved` is 3650 days. git
    replays a recorded resolution of an earlier replay. Check each file that
-   rerere resolved against `git diff petafab -- <file>` before the commit. A
-   resolution that brings back an API that `petafab` removed is wrong: run
+   rerere resolved against `git diff main -- <file>` before the commit. A
+   resolution that brings back an API that `main` removed is wrong: run
    `git rerere forget <file>` and resolve by hand. After each merge and each
    replayed commit, `git rerere status` must print nothing.
 5. Consumers move their pin to the new `integration` SHA.
@@ -199,10 +199,11 @@ it here.
    commit. Check: `git worktree list | grep 'detached HEAD'` prints nothing,
    apart from a worktree that the owner keeps on purpose.
 
-The base is `petafab` while `upstream/main` lacks its tip. Once
-`git merge-base --is-ancestor upstream/petafab upstream/main` exits 0, the
-base can move back to `main`: replay the queue onto `main`, and name `main`
-as the base in this file again.
+The base is `main` since nga-col.74, when `upstream/main` took in all of
+`upstream/petafab`. `petafab` stays a mirror only. If
+`git merge-base --is-ancestor upstream/petafab upstream/main` exits 1 at a
+sync, `upstream/petafab` holds commits that `main` lacks. Ask the owner before
+a topic needs them or the base moves.
 
 ## clangd
 
