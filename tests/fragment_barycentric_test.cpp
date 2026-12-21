@@ -33,7 +33,7 @@ uint32 count_pixel_errors(const uint8* pixels) noexcept
 
 int main()
 {
-    const gpu::DeviceInit initialized = gpu::create_device();
+    const gpu::DeviceInit initialized = gpu::create_device({.allow_descriptor_buffer_fallback = true});
     if (initialized.error == gpu::Error::unsupported) return 77;
     if (initialized.error != gpu::Error::none) return 1;
     gpu::Device* device = initialized.device;

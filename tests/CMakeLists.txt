@@ -153,8 +153,8 @@ set_tests_properties(test_render_continuation PROPERTIES
 
 set(barycentric_vertex_spv ${CMAKE_CURRENT_BINARY_DIR}/shaders/fragment_barycentric.vert.${NOGRAPHICSAPI_SHADER_EXTENSION})
 set(barycentric_fragment_spv ${CMAKE_CURRENT_BINARY_DIR}/shaders/fragment_barycentric.frag.${NOGRAPHICSAPI_SHADER_EXTENSION})
-NoGraphicsAPI_compile_slang(${barycentric_vertex_spv} ${CMAKE_CURRENT_SOURCE_DIR}/fragment_barycentric.slang vertexMain vertex)
-NoGraphicsAPI_compile_slang(${barycentric_fragment_spv} ${CMAKE_CURRENT_SOURCE_DIR}/fragment_barycentric.slang fragmentMain fragment)
+NoGraphicsAPI_compile_slang(${barycentric_vertex_spv} ${CMAKE_CURRENT_SOURCE_DIR}/fragment_barycentric.slang vertexMain vertex DESCRIPTOR_BUFFER_FALLBACK)
+NoGraphicsAPI_compile_slang(${barycentric_fragment_spv} ${CMAKE_CURRENT_SOURCE_DIR}/fragment_barycentric.slang fragmentMain fragment DESCRIPTOR_BUFFER_FALLBACK)
 add_executable(test_fragment_barycentric fragment_barycentric_test.cpp ${barycentric_vertex_spv} ${barycentric_fragment_spv})
 NoGraphicsAPI_disable_exceptions(test_fragment_barycentric)
 target_link_libraries(test_fragment_barycentric PRIVATE NoGraphicsAPI::NoGraphicsAPI)
