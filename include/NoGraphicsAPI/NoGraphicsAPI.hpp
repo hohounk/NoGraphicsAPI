@@ -563,6 +563,14 @@ struct TimestampCalibration
     uint64 cpu_ns = 0; // Vulkan: CLOCK_MONOTONIC, or QueryPerformanceCounter scaled to nanoseconds on Windows. Metal: the Metal CPU timestamp in nanoseconds.
 };
 
+struct MemoryBudget
+{
+    bool supported = false; // VK_EXT_memory_budget is enabled. False on Metal. Usage and budget are zero when false.
+    uint32 heap_index = 0; // The Vulkan memory heap that create_gpu_heap allocates this memory type from.
+    uint64 usage_bytes = 0; // heapUsage: the bytes that this process uses in the heap.
+    uint64 budget_bytes = 0; // heapBudget: the bytes that this process can use in the heap before allocations fail or degrade.
+};
+
 struct SwapchainFrame
 {
     RenderView* render_view = nullptr;
@@ -814,6 +822,8 @@ void submit_and_present(Device* device, const SubmitDesc& desc) noexcept;
 // Metal and Vulkan without device-address commands support at most 64 live GPU heaps per device.
 [[nodiscard]] GpuHeap create_gpu_heap(Device* device, uint64 byte_count, MemoryType memory = MemoryType::cpu_visible) noexcept;
 void destroy_gpu_heap(const GpuHeap& heap) noexcept;
+// Usage and budget of the heap behind a memory type. Each call queries the driver; call it at most once per frame.
+[[nodiscard]] MemoryBudget get_memory_budget(const Device* device, MemoryType memory) noexcept;
 
 template<typename T>
 [[nodiscard]] constexpr GpuRange gpu_range(GpuCpuRange<T> range) noexcept
