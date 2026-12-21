@@ -300,7 +300,7 @@ static_assert(gpu::get_texture_format_info(gpu::Format::d24_unorm_s8_uint).depth
 static_assert(gpu::get_texture_format_info(gpu::Format::d24_unorm_s8_uint).stencil);
 static_assert(gpu::get_texture_format_info(gpu::Format::undefined).bytes_per_block == 0);
 
-static_assert(plain_api_data<gpu::uint32x2> && plain_api_data<gpu::uint32x3> &&
+static_assert(plain_api_data<gpu::uint32x2> && plain_api_data<gpu::uint32x3> && plain_api_data<gpu::uint32x4> &&
               plain_api_data<gpu::TextureFormatInfo> && plain_api_data<gpu::DeviceCaps> &&
               plain_api_data<gpu::DeviceDesc> && plain_api_data<gpu::DeviceInit> &&
               plain_api_data<gpu::SwapchainFrame> && plain_api_data<gpu::TextureDesc> &&
@@ -322,6 +322,9 @@ static_assert(sizeof(gpu::uint32x2) == 8 && alignof(gpu::uint32x2) == 4 &&
               offsetof(gpu::uint32x2, x) == 0 && offsetof(gpu::uint32x2, y) == 4);
 static_assert(sizeof(gpu::uint32x3) == 12 && alignof(gpu::uint32x3) == 4 &&
               offsetof(gpu::uint32x3, x) == 0 && offsetof(gpu::uint32x3, y) == 4 && offsetof(gpu::uint32x3, z) == 8);
+static_assert(sizeof(gpu::uint32x4) == 16 && alignof(gpu::uint32x4) == 4 &&
+              offsetof(gpu::uint32x4, x) == 0 && offsetof(gpu::uint32x4, y) == 4 &&
+              offsetof(gpu::uint32x4, z) == 8 && offsetof(gpu::uint32x4, w) == 12);
 static_assert(sizeof(gpu::TextureFormatInfo) == 16 &&
               offsetof(gpu::TextureFormatInfo, block_extent) == 0 &&
               offsetof(gpu::TextureFormatInfo, bytes_per_block) == 8 &&
@@ -371,6 +374,8 @@ constexpr gpu::uint32x2 default_uint32x2{};
 static_assert(default_uint32x2.x == 0 && default_uint32x2.y == 0);
 constexpr gpu::uint32x3 default_uint32x3{};
 static_assert(default_uint32x3.x == 0 && default_uint32x3.y == 0 && default_uint32x3.z == 0);
+constexpr gpu::uint32x4 default_uint32x4{};
+static_assert(default_uint32x4.x == 0 && default_uint32x4.y == 0 && default_uint32x4.z == 0 && default_uint32x4.w == 0);
 constexpr gpu::SwapchainFrame default_swapchain_frame{};
 static_assert(default_swapchain_frame.render_view == nullptr &&
               default_swapchain_frame.extent.x == 0 && default_swapchain_frame.extent.y == 0);
@@ -474,7 +479,10 @@ static_assert(default_color_attachment.render_view == nullptr &&
               default_color_attachment.store == gpu::StoreOp::store &&
               default_color_attachment.clear.x == 0.0f &&
               default_color_attachment.clear.y == 0.0f &&
-              default_color_attachment.clear.z == 0.0f && default_color_attachment.clear.w == 1.0f);
+              default_color_attachment.clear.z == 0.0f && default_color_attachment.clear.w == 1.0f &&
+              default_color_attachment.clear_uint.x == 0 &&
+              default_color_attachment.clear_uint.y == 0 &&
+              default_color_attachment.clear_uint.z == 0 && default_color_attachment.clear_uint.w == 0);
 constexpr gpu::DepthAttachment default_depth_attachment{};
 static_assert(default_depth_attachment.render_view == nullptr &&
               default_depth_attachment.load == gpu::LoadOp::load &&
